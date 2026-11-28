@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from 'react'
+import { CheckCircle2, AlertCircle, X } from 'lucide-react'
 
 interface Toast {
   id: number
@@ -15,6 +16,10 @@ const ToastContext = createContext<ToastContextValue | null>(null)
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
+
+  const removeToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id))
+  }, [])
 
   const showToast = useCallback((message: string, type: 'error' | 'success' = 'error') => {
     const id = Date.now() + Math.random()
@@ -40,18 +45,28 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ showToast, showApiError }}>
       {children}
-      <div style={containerStyle}>
+      <div className="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none">
         {toasts.map((t) => (
           <div
             key={t.id}
-            style={{
-              ...toastStyle,
-              background: t.type === 'error' ? '#fef2f2' : '#ecfdf5',
-              borderColor: t.type === 'error' ? '#fca5a5' : '#6ee7b7',
-              color: t.type === 'error' ? '#991b1b' : '#065f46',
-            }}
+            className={`pointer-events-auto flex items-start gap-3 p-3.5 rounded-xl shadow-lg border text-sm font-medium transition-all animate-in fade-in slide-in-from-top-2 duration-200 ${
+              t.type === 'error'
+                ? 'bg-rose-50 border-rose-200 text-rose-800'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            }`}
           >
-            {t.message}
+            {t.type === 'error' ? (
+              <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            )}
+            <div className="flex-1 text-xs leading-relaxed">{t.message}</div>
+            <button
+              onClick={() => removeToast(t.id)}
+              className="text-slate-400 hover:text-slate-600 p-0.5 rounded transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         ))}
       </div>
@@ -63,24 +78,4 @@ export function useToast() {
   const ctx = useContext(ToastContext)
   if (!ctx) throw new Error('useToast must be used within ToastProvider')
   return ctx
-}
-
-const containerStyle: React.CSSProperties = {
-  position: 'fixed',
-  top: 16,
-  right: 16,
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 8,
-  zIndex: 9999,
-  maxWidth: 380,
-}
-
-const toastStyle: React.CSSProperties = {
-  padding: '10px 14px',
-  borderRadius: 6,
-  border: '1px solid',
-  boxShadow: '0 4px 12px rgba(0,0,0,.1)',
-  fontSize: 13,
-  fontWeight: 500,
 }
