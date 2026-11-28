@@ -155,4 +155,18 @@ describe('Ticket RBAC (Tasks 18–24)', () => {
       .send({ assigneeId: agent2.id });
     expect(res.status).toBe(200);
   });
+
+  it('audit trail (/tickets/:id/events) enforces scope: agent other → 404, admin → 200', async () => {
+    const agentRes = await request
+      .get(`/tickets/${testTicketId}/events`)
+      .set('Authorization', `Bearer ${await loginAs(agent1)}`);
+    expect(agentRes.status).toBe(404);
+
+    const adminRes = await request
+      .get(`/tickets/${testTicketId}/events`)
+      .set('Authorization', `Bearer ${await loginAs(adminUser)}`);
+    expect(adminRes.status).toBe(200);
+    expect(Array.isArray(adminRes.body.data)).toBe(true);
+    expect(adminRes.body.data.length).toBeGreaterThan(0);
+  });
 });

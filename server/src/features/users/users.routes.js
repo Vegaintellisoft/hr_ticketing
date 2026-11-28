@@ -1,20 +1,44 @@
 import express from 'express';
 import { authenticate, requirePermission } from '../../middleware/authenticate.js';
 import { PERMISSIONS } from '../../shared/constants.js';
+import { createUserSchema, updateUserSchema } from '../../shared/schemas.js';
+import { getAllUsers, createHrUser, updateHrUser } from './users.service.js';
 
 const router = express.Router();
 
-// Stub — full implementation in Phase 4 (Task 35)
-// All routes here require user.manage permission
+// All routes require authentication + user.manage permission
 router.use(authenticate, requirePermission(PERMISSIONS.USER_MANAGE));
 
 // GET /hr-users
-router.get('/', (_req, res) => res.json({ data: [], page: 1, total: 0 }));
+router.get('/', async (_req, res, next) => {
+  try {
+    const data = await getAllUsers();
+    res.json({ data });
+  } catch (err) {
+    next(err);
+  }
+});
 
-// POST /hr-users (stub — full impl in Task 35)
-router.post('/', (_req, res) => res.status(201).json({ message: 'stub' }));
+// POST /hr-users
+router.post('/', async (req, res, next) => {
+  try {
+    const body = createUserSchema.parse(req.body);
+    const user = await createHrUser(body);
+    res.status(201).json(user);
+  } catch (err) {
+    next(err);
+  }
+});
 
-// PATCH /hr-users/:id (stub)
-router.patch('/:id', (_req, res) => res.json({ message: 'stub' }));
+// PATCH /hr-users/:id
+router.patch('/:id', async (req, res, next) => {
+  try {
+    const body = updateUserSchema.parse(req.body);
+    const user = await updateHrUser(req.params.id, body);
+    res.json(user);
+  } catch (err) {
+    next(err);
+  }
+});
 
 export default router;

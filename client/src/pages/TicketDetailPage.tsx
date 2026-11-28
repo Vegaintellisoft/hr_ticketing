@@ -3,10 +3,14 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { useState } from 'react'
 import api from '../lib/api'
 import { useAuth, usePermission } from '../context/AuthContext'
+import { useToast } from '../context/ToastContext'
 import { PERMISSIONS } from '../lib/permissions'
 
 interface Message {
   id: string; direction: string; authorType: string; authorName: string | null; body: string; createdAt: string
+}
+interface TicketEvent {
+  id: string; eventType: string; actorType: string; actorName: string | null; payload: Record<string, any>; createdAt: string
 }
 interface Ticket {
   id: string; publicRef: string; subject: string; status: string; priority: string
@@ -19,6 +23,7 @@ const STATUSES = ['open', 'pending', 'resolved', 'closed']
 export default function TicketDetailPage() {
   const { id } = useParams<{ id: string }>()
   const { user } = useAuth()
+  const { showApiError, showToast } = useToast()
   const navigate = useNavigate()
   const qc = useQueryClient()
 
@@ -28,6 +33,7 @@ export default function TicketDetailPage() {
   const canResolve     = usePermission(PERMISSIONS.TICKET_RESOLVE)
   const canAssignSelf  = usePermission(PERMISSIONS.ASSIGN_SELF)
   const canAssignOther = usePermission(PERMISSIONS.ASSIGN_OTHER)
+  const canViewEvents  = usePermission(PERMISSIONS.TICKET_EVENTS_READ)
 
   const [replyBody, setReplyBody]   = useState('')
   const [isInternal, setIsInternal] = useState(false)
@@ -37,6 +43,12 @@ export default function TicketDetailPage() {
     queryKey: ['ticket', id],
     queryFn: () => api.get(`/tickets/${id}`).then(r => r.data),
     retry: false,
+  })
+
+  const { data: events } = useQuery<TicketEvent[]>({
+    queryKey: ['ticket-events', id],
+    queryFn: () => api.get(`/tickets/${id}/events`).then(r => r.data.data ?? []),
+    enabled: !!ticket && canViewEvents,
   })
 
   const { data: hrUsers } = useQuery({
@@ -53,10 +65,14 @@ export default function TicketDetailPage() {
       if (prev) qc.setQueryData<Ticket>(['ticket', id], { ...prev, status: newStatus })
       return { prev }
     },
-    onError: (_err, _v, ctx) => {
+    onError: (err, _v, ctx) => {
       if (ctx?.prev) qc.setQueryData(['ticket', id], ctx.prev)
+      showApiError(err, 'Failed to update status')
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: ['ticket', id] }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['ticket', id] })
+      qc.invalidateQueries({ queryKey: ['ticket-events', id] })
+    },
   })
 
   const assignMutation = useMutation({
@@ -67,16 +83,28 @@ export default function TicketDetailPage() {
       if (prev) qc.setQueryData<Ticket>(['ticket', id], { ...prev, assigneeId })
       return { prev }
     },
-    onError: (_err, _v, ctx) => {
+    onError: (err, _v, ctx) => {
       if (ctx?.prev) qc.setQueryData(['ticket', id], ctx.prev)
+      showApiError(err, 'Failed to assign ticket')
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: ['ticket', id] }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['ticket', id] })
+      qc.invalidateQueries({ queryKey: ['ticket-events', id] })
+    },
   })
 
   const replyMutation = useMutation({
     mutationFn: () => api.post(`/tickets/${id}/messages`, { body: replyBody, internal: isInternal }),
-    onSuccess: () => { setReplyBody(''); setReplyError(''); qc.invalidateQueries({ queryKey: ['ticket', id] }) },
-    onError: (e: any) => setReplyError(e?.response?.data?.error || 'Failed to send'),
+    onSuccess: () => {
+      setReplyBody(''); setReplyError('')
+      showToast(isInternal ? 'Internal note added' : 'Reply sent', 'success')
+      qc.invalidateQueries({ queryKey: ['ticket', id] })
+      qc.invalidateQueries({ queryKey: ['ticket-events', id] })
+    },
+    onError: (e: any) => {
+      setReplyError(e?.response?.data?.error || 'Failed to send')
+      showApiError(e, 'Failed to send')
+    },
   })
 
   if (isLoading) return <div style={skeleton}>Loading ticket…</div>
@@ -100,7 +128,9 @@ export default function TicketDetailPage() {
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
                 <strong style={{ fontSize: 13 }}>
                   {m.authorName ?? (m.authorType === 'employee' ? 'Employee' : 'HR')}
-                  {m.direction === 'internal' && <span style={{ marginLeft: 6, background: '#fcd34d', borderRadius: 4, padding: '1px 6px', fontSize: 11 }}>Internal</span>}
+                  {m.direction === 'internal' && <span style={{ marginLeft: 6, background: '#fcd34d', borderRadius: 4, padding: '1px 6px', fontSize: 11 }}>Internal Note</span>}
+                  {m.direction === 'inbound' && <span style={{ marginLeft: 6, background: '#dbeafe', borderRadius: 4, padding: '1px 6px', fontSize: 11 }}>Inbound</span>}
+                  {m.direction === 'outbound' && <span style={{ marginLeft: 6, background: '#d1fae5', borderRadius: 4, padding: '1px 6px', fontSize: 11 }}>Outbound</span>}
                 </strong>
                 <span style={{ fontSize: 12, color: '#6b7280' }}>{new Date(m.createdAt).toLocaleString()}</span>
               </div>
@@ -116,7 +146,7 @@ export default function TicketDetailPage() {
             <textarea
               value={replyBody}
               onChange={e => setReplyBody(e.target.value)}
-              placeholder="Write a reply…"
+              placeholder={isInternal ? 'Write an internal note (not emailed to requester)…' : 'Write a reply…'}
               rows={4}
               style={{ width: '100%', border: '1px solid #d1d5db', borderRadius: 4, padding: 10, fontSize: 14, resize: 'vertical', boxSizing: 'border-box' }}
             />
@@ -140,7 +170,7 @@ export default function TicketDetailPage() {
       </div>
 
       {/* Sidebar */}
-      <div style={{ width: 240, flexShrink: 0 }}>
+      <div style={{ width: 260, flexShrink: 0 }}>
         <div style={sideCard}>
           <h4 style={sideTitle}>Ticket Info</h4>
           <div style={sideRow}><span>Ref:</span><strong>{ticket!.publicRef}</strong></div>
@@ -188,6 +218,26 @@ export default function TicketDetailPage() {
               >
                 {ticket!.assigneeId === user!.id ? '✓ Assigned to me' : 'Assign to me'}
               </button>
+            )}
+          </div>
+        )}
+
+        {/* Audit Trail (Task 37) */}
+        {canViewEvents && (
+          <div style={sideCard}>
+            <h4 style={sideTitle}>Audit Trail</h4>
+            {!events?.length ? (
+              <div style={{ fontSize: 12, color: '#9ca3af' }}>No events recorded yet.</div>
+            ) : (
+              <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {events.map((ev) => (
+                  <li key={ev.id} style={{ fontSize: 12, borderLeft: '2px solid #e5e7eb', paddingLeft: 8 }}>
+                    <div style={{ fontWeight: 600, color: '#374151' }}>{ev.eventType.replace(/_/g, ' ')}</div>
+                    <div style={{ color: '#6b7280' }}>by {ev.actorName ?? ev.actorType}</div>
+                    <div style={{ color: '#9ca3af', fontSize: 11 }}>{new Date(ev.createdAt).toLocaleString()}</div>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
         )}

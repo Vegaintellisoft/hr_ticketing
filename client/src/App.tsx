@@ -4,9 +4,7 @@ import AppShell from './components/AppShell'
 import { RequireAuth } from './components/RequireAuth'
 import TicketListPage from './pages/TicketListPage'
 import TicketDetailPage from './pages/TicketDetailPage'
-
-// Placeholder pages (built out in Phase 4)
-function AdminUsersPage() { return <h2>Users (coming soon)</h2> }
+import AdminUsersPage from './pages/AdminUsersPage'
 
 function App() {
   return (

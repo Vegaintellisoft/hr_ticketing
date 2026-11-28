@@ -9,6 +9,7 @@ const TEST_EMAILS = [
   'test-admin@hr.test',
   'test-agent@hr.test',
   'test-viewer@hr.test',
+  'created-agent@hr.test',
 ];
 
 let adminUser, agentUser, viewerUser;
@@ -23,14 +24,15 @@ afterAll(async () => {
   await cleanupTestUsers(TEST_EMAILS);
 });
 
-// Helper: login and get token
 async function loginAs(user) {
   const res = await request.post('/auth/login').send({ email: user.email, password: user.password });
   expect(res.status).toBe(200);
   return res.body.token;
 }
 
-describe('RBAC — user management endpoint (/hr-users)', () => {
+describe('RBAC — user management endpoint (/hr-users) (Tasks 16 & 35)', () => {
+  let createdId;
+
   it('agent cannot POST /hr-users (403)', async () => {
     const token = await loginAs(agentUser);
     const res = await request
@@ -52,6 +54,76 @@ describe('RBAC — user management endpoint (/hr-users)', () => {
   it('no token → 401', async () => {
     const res = await request.post('/hr-users').send({});
     expect(res.status).toBe(401);
+  });
+
+  it('admin can POST /hr-users (201), duplicate → 409, invalid body → 400', async () => {
+    const adminToken = await loginAs(adminUser);
+
+    // Invalid body → 400 with field details
+    const bad = await request
+      .post('/hr-users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ email: 'not-an-email', name: '', password: '123', role: 'agent' });
+    expect(bad.status).toBe(400);
+    expect(Array.isArray(bad.body.details)).toBe(true);
+
+    // Valid create → 201
+    const created = await request
+      .post('/hr-users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        email: TEST_EMAILS[3],
+        name: 'Created Agent',
+        password: 'Password123!',
+        role: 'agent',
+      });
+    expect(created.status).toBe(201);
+    expect(created.body.roles).toContain('agent');
+    createdId = created.body.id;
+
+    // Duplicate email → 409
+    const dup = await request
+      .post('/hr-users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        email: TEST_EMAILS[3],
+        name: 'Dup',
+        password: 'Password123!',
+        role: 'agent',
+      });
+    expect(dup.status).toBe(409);
+  });
+
+  it('created user can login, and deactivating them immediately revokes their token (401)', async () => {
+    const adminToken = await loginAs(adminUser);
+
+    // New agent logs in
+    const loginRes = await request.post('/auth/login').send({
+      email: TEST_EMAILS[3],
+      password: 'Password123!',
+    });
+    expect(loginRes.status).toBe(200);
+    const agentToken = loginRes.body.token;
+
+    // Works before deactivation
+    const listOk = await request
+      .get('/tickets')
+      .set('Authorization', `Bearer ${agentToken}`);
+    expect(listOk.status).toBe(200);
+
+    // Deactivate
+    const patchRes = await request
+      .patch(`/hr-users/${createdId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ isActive: false });
+    expect(patchRes.status).toBe(200);
+    expect(patchRes.body.isActive).toBe(false);
+
+    // Old token immediately rejected → 401
+    const listRevoked = await request
+      .get('/tickets')
+      .set('Authorization', `Bearer ${agentToken}`);
+    expect(listRevoked.status).toBe(401);
   });
 });
 
@@ -86,7 +158,6 @@ describe('Auth — login + logout + revocation', () => {
       .set('Authorization', `Bearer ${token}`);
     expect(logoutRes.status).toBe(200);
 
-    // Old token should now 401
     const reuseRes = await request
       .post('/auth/logout')
       .set('Authorization', `Bearer ${token}`);
