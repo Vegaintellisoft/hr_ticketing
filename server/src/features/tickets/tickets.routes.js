@@ -1,7 +1,13 @@
 import express from 'express';
-import { authenticate, requirePermission } from '../../middleware/authenticate.js';
+import { authenticate, requirePermission, requireAnyPermission } from '../../middleware/authenticate.js';
 import { PERMISSIONS } from '../../shared/constants.js';
-import { ticketListQuerySchema, ticketUpdateSchema, assignSchema, replySchema } from '../../shared/schemas.js';
+import {
+  ticketListQuerySchema,
+  ticketUpdateSchema,
+  assignSchema,
+  replySchema,
+  manualTicketCreateSchema,
+} from '../../shared/schemas.js';
 import {
   listTickets,
   getTicket,
@@ -9,6 +15,7 @@ import {
   changeTicketStatus,
   postReply,
   findTicketEvents,
+  createManualTicket,
 } from './tickets.service.js';
 
 const router = express.Router();
@@ -26,6 +33,21 @@ router.get('/', requirePermission(PERMISSIONS.TICKET_READ_OWN), async (req, res,
     next(err);
   }
 });
+
+// POST /tickets (Manual ticket creation on behalf of employee)
+router.post(
+  '/',
+  requireAnyPermission(PERMISSIONS.TICKET_CREATE, PERMISSIONS.TICKET_REPLY, PERMISSIONS.USER_MANAGE),
+  async (req, res, next) => {
+    try {
+      const body = manualTicketCreateSchema.parse(req.body);
+      const ticket = await createManualTicket(req.user, body);
+      res.status(201).json({ data: ticket });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 // GET /tickets/:id
 router.get('/:id', requirePermission(PERMISSIONS.TICKET_READ_OWN), async (req, res, next) => {

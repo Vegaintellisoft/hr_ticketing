@@ -7,6 +7,7 @@ import {
   findMessagesByTicketId,
   findThreadHeadersForTicket,
   findLastHrOutboundMessage,
+  insertTicket,
   insertMessage,
   touchTicketLastMessage,
   updateTicket,
@@ -32,6 +33,73 @@ export async function listTickets(actor, filters) {
     page:  Number(filters.page || 1),
     total: Number(countRows[0].count),
   };
+}
+
+/**
+ * Manually create a ticket on behalf of an employee.
+ * Convention: check PERMISSION then SCOPE.
+ */
+export async function createManualTicket(actor, { subject, employeeId, priority = 'normal', description }) {
+  // 1. Check PERMISSION
+  const hasPerm =
+    actor.permissions.has(PERMISSIONS.TICKET_CREATE) ||
+    actor.permissions.has(PERMISSIONS.TICKET_REPLY) ||
+    actor.permissions.has(PERMISSIONS.USER_MANAGE);
+  if (!hasPerm) {
+    throw new ForbiddenError('Missing permission to create ticket');
+  }
+
+  return withTransaction(async (client) => {
+    // 2. Validate employee exists
+    const { rows: [emp] } = await client.query(
+      'SELECT id, name, email FROM employees WHERE id = $1',
+      [employeeId]
+    );
+    if (!emp) {
+      throw new NotFoundError('Employee not found');
+    }
+
+    // 3. Generate sequential public ref
+    const { rows: [seqRow] } = await client.query(
+      `SELECT 'TKT-' || lpad(nextval('ticket_ref_seq')::text, 4, '0') AS ref`
+    );
+    const publicRef = seqRow.ref;
+
+    // 4. Insert ticket
+    const ticket = await insertTicket(client, {
+      subject,
+      requesterId: emp.id,
+      priority,
+      publicRef,
+    });
+
+    // 5. Insert first inbound message
+    await insertMessage(client, {
+      ticketId:   ticket.id,
+      direction:  'inbound',
+      authorType: 'employee',
+      authorId:   emp.id,
+      body:       description,
+    });
+
+    await touchTicketLastMessage(client, ticket.id);
+
+    // 6. Audit trail
+    await insertTicketEvent(client, {
+      ticketId:  ticket.id,
+      actorId:   actor.id,
+      actorType: 'hr',
+      eventType: 'created',
+      payload: {
+        source:       'manual',
+        createdBy:    actor.email,
+        employeeId:   emp.id,
+        employeeName: emp.name,
+      },
+    });
+
+    return ticket;
+  });
 }
 
 /**

@@ -1,7 +1,7 @@
 import { useAuth, usePermission } from '../context/AuthContext'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { PERMISSIONS } from '../lib/permissions'
-import { Ticket, Users, LogOut, ShieldCheck, Sparkles } from 'lucide-react'
+import { Ticket, Users, LogOut, ShieldCheck, Sparkles, IdCard } from 'lucide-react'
 
 export default function AppShell() {
   const { user, logout } = useAuth()
@@ -46,6 +46,20 @@ export default function AppShell() {
           >
             <Ticket className="w-4 h-4 text-indigo-400" />
             <span>Tickets</span>
+          </NavLink>
+
+          <NavLink
+            to="/employees"
+            className={({ isActive }) =>
+              `flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-all ${
+                isActive
+                  ? 'bg-slate-800 text-white font-semibold shadow-sm border border-slate-700/60'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+              }`
+            }
+          >
+            <IdCard className="w-4 h-4 text-sky-400" />
+            <span>Employees</span>
           </NavLink>
 
           {canManageUsers && (

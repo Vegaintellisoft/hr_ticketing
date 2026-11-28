@@ -55,3 +55,27 @@ export const updateUserSchema = z.object({
 }).refine((d) => d.role !== undefined || d.isActive !== undefined, {
   message: 'At least one of role or isActive must be provided',
 });
+
+// ── Employee directory ───────────────────────────────────────────────────────
+export const createEmployeeSchema = z.object({
+  email:      z.string().email(),
+  name:       z.string().min(1).max(200),
+  department: z.string().max(100).optional().nullable(),
+});
+
+export const updateEmployeeSchema = z.object({
+  email:      z.string().email().optional(),
+  name:       z.string().min(1).max(200).optional(),
+  department: z.string().max(100).optional().nullable(),
+}).refine((d) => d.email !== undefined || d.name !== undefined || d.department !== undefined, {
+  message: 'At least one field must be provided to update',
+});
+
+// ── Manual ticket creation ───────────────────────────────────────────────────
+export const manualTicketCreateSchema = z.object({
+  subject:     z.string().min(1).max(500),
+  employeeId:  z.string().uuid(),
+  priority:    z.enum(PRIORITIES).optional().default('normal'),
+  description: z.string().min(1),
+});
+

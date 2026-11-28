@@ -4,6 +4,7 @@ import errorHandler from './middleware/errorHandler.js';
 import authRoutes from './features/auth/auth.routes.js';
 import usersRoutes from './features/users/users.routes.js';
 import ticketsRoutes from './features/tickets/tickets.routes.js';
+import employeesRoutes from './features/employees/employees.routes.js';
 import webhooksRoutes from './features/webhooks/webhooks.routes.js';
 import adminRoutes from './features/admin/admin.routes.js';
 
@@ -29,6 +30,7 @@ app.get('/health', async (_req, res, next) => {
 // ── Routes ────────────────────────────────────────────────────
 app.use('/auth', authRoutes);
 app.use('/hr-users', usersRoutes);
+app.use('/employees', employeesRoutes);
 app.use('/tickets', ticketsRoutes);
 app.use('/webhooks', webhooksRoutes);
 app.use('/admin', adminRoutes);

@@ -59,3 +59,18 @@ export function requirePermission(key) {
     next();
   };
 }
+
+/**
+ * requireAnyPermission — factory that returns middleware checking at least one permission key.
+ * @param {string[]} keys
+ */
+export function requireAnyPermission(...keys) {
+  return (req, _res, next) => {
+    const hasAny = keys.some((k) => req.user?.permissions?.has(k));
+    if (!hasAny) {
+      return next(new ForbiddenError(`Missing one of permissions: ${keys.join(', ')}`));
+    }
+    next();
+  };
+}
+
