@@ -5,7 +5,7 @@
  * Usage:  node scripts/seed-admin.js
  * Env:    ADMIN_EMAIL, ADMIN_PASSWORD (from .env)
  */
-import 'dotenv/config';
+import '../src/env.js';
 import bcrypt from 'bcryptjs';
 import pg from 'pg';
 

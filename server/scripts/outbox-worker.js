@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import '../src/env.js';
 import { withTransaction } from '../src/db.js';
 import logger from '../src/logger.js';
 import { sendEmail } from '../src/lib/email.js';

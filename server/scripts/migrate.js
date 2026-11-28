@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import '../src/env.js';
 import { readdir, readFile } from 'fs/promises';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
