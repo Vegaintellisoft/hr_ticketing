@@ -60,10 +60,10 @@ CREATE TABLE messages (
   author_type  TEXT        NOT NULL CHECK (author_type IN ('employee','hr','system')),
   author_id    UUID,                   -- hr_users.id or employees.id depending on author_type
   body         TEXT        NOT NULL,
-  message_id   TEXT        UNIQUE,     -- RFC 2822 Message-ID from email
-  in_reply_to  TEXT,                   -- RFC 2822 In-Reply-To header
-  references   TEXT[],                 -- RFC 2822 References header
-  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+  message_id       TEXT        UNIQUE,     -- RFC 2822 Message-ID from email
+  in_reply_to      TEXT,                   -- RFC 2822 In-Reply-To header
+  email_references TEXT[],                 -- RFC 2822 References header
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE INDEX idx_messages_ticket    ON messages(ticket_id, created_at);

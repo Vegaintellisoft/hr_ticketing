@@ -50,7 +50,7 @@ export function mapMessage(row) {
     body:       row.body,
     messageId:  row.message_id ?? null,
     inReplyTo:  row.in_reply_to ?? null,
-    references: row.references ?? null,
+    references: row.email_references ?? null,
     createdAt:  row.created_at,
   };
 }
@@ -166,7 +166,7 @@ export async function findMessagesByTicketId(ticketId) {
   const { rows } = await query(
     `SELECT
        m.id, m.ticket_id, m.direction, m.author_type, m.author_id,
-       m.body, m.created_at, m.message_id, m.in_reply_to, m.references,
+       m.body, m.created_at, m.message_id, m.in_reply_to, m.email_references,
        COALESCE(u.name, e.name) AS author_name
      FROM messages m
      LEFT JOIN hr_users  u ON u.id = m.author_id AND m.author_type = 'hr'
@@ -201,7 +201,7 @@ export async function insertMessage(
   { ticketId, direction, authorType, authorId = null, body, messageId = null, inReplyTo = null, references = null }
 ) {
   const { rows: [msg] } = await client.query(
-    `INSERT INTO messages (ticket_id, direction, author_type, author_id, body, message_id, in_reply_to, references)
+    `INSERT INTO messages (ticket_id, direction, author_type, author_id, body, message_id, in_reply_to, email_references)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING *`,
     [ticketId, direction, authorType, authorId, body, messageId, inReplyTo, references]
