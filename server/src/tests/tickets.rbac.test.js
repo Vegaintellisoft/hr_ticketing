@@ -170,3 +170,115 @@ describe('Ticket RBAC (Tasks 18–24)', () => {
     expect(adminRes.body.data.length).toBeGreaterThan(0);
   });
 });
+
+// ── Task 3: Sub-resource scope gap coverage ──────────────────────────────────
+describe('Ticket sub-resource scope (Task 3)', () => {
+  let unassignedTicketId;
+  let agent1OwnTicketId;
+
+  beforeAll(async () => {
+    // Unassigned ticket — agents can LIST/VIEW but cannot reply/patch
+    unassignedTicketId = await createTestTicket(null);
+    // Ticket assigned to agent1
+    agent1OwnTicketId  = await createTestTicket(agent1.id);
+  });
+
+  afterAll(async () => {
+    for (const id of [unassignedTicketId, agent1OwnTicketId]) {
+      if (id) await withTransaction(async (c) => c.query('DELETE FROM tickets WHERE id = $1', [id]));
+    }
+  });
+
+  // GET /tickets/:id — unassigned is visible to agents
+  it('agent can GET unassigned ticket → 200', async () => {
+    const token = await loginAs(agent1);
+    const res = await request.get(`/tickets/${unassignedTicketId}`).set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(200);
+  });
+
+  // GET /tickets/:id/events — unassigned is visible to agents (same scope as detail)
+  it('agent can GET events on unassigned ticket → 200', async () => {
+    const token = await loginAs(agent1);
+    const res = await request.get(`/tickets/${unassignedTicketId}/events`).set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(200);
+  });
+
+  // GET /tickets/:id/events — agent on another agent's ticket → 404
+  it('agent cannot GET events on another agent owned ticket → 404', async () => {
+    // testTicketId is now assigned to agent2
+    const token = await loginAs(agent1);
+    const res = await request.get(`/tickets/${testTicketId}/events`).set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(404);
+  });
+
+  // POST /tickets/:id/messages — agent replying to own ticket → 201
+  it('agent can POST message on own ticket → 201', async () => {
+    const token = await loginAs(agent1);
+    const res = await request
+      .post(`/tickets/${agent1OwnTicketId}/messages`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ body: 'Hello from agent1', internal: false });
+    expect(res.status).toBe(201);
+  });
+
+  // POST /tickets/:id/messages — agent replying to another agent's ticket → 404
+  it('agent cannot POST message on another agent owned ticket → 404', async () => {
+    const token = await loginAs(agent1);
+    const res = await request
+      .post(`/tickets/${testTicketId}/messages`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ body: 'Sneaky reply', internal: false });
+    expect(res.status).toBe(404);
+  });
+
+  // POST /tickets/:id/messages — agent replying to unassigned ticket → 404
+  it('agent cannot POST message on unassigned ticket → 404', async () => {
+    const token = await loginAs(agent1);
+    const res = await request
+      .post(`/tickets/${unassignedTicketId}/messages`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ body: 'Reply to unassigned', internal: false });
+    expect(res.status).toBe(404);
+  });
+
+  // PATCH /tickets/:id — agent on unassigned ticket → 404
+  it('agent cannot PATCH unassigned ticket status → 404', async () => {
+    const token = await loginAs(agent1);
+    const res = await request
+      .patch(`/tickets/${unassignedTicketId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'pending' });
+    expect(res.status).toBe(404);
+  });
+
+  // PATCH /tickets/:id — agent on own ticket → 200
+  it('agent can PATCH own ticket status → 200', async () => {
+    const token = await loginAs(agent1);
+    const res = await request
+      .patch(`/tickets/${agent1OwnTicketId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'pending' });
+    expect(res.status).toBe(200);
+  });
+
+  // POST /tickets/:id/assign — agent assigning to self from unassigned → 200
+  it('agent can self-assign unassigned ticket → 200', async () => {
+    const token = await loginAs(agent1);
+    const res = await request
+      .post(`/tickets/${unassignedTicketId}/assign`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ assigneeId: agent1.id });
+    expect(res.status).toBe(200);
+  });
+
+  // No token → 401 on all sub-resources
+  it('no token on /events → 401', async () => {
+    const res = await request.get(`/tickets/${unassignedTicketId}/events`);
+    expect(res.status).toBe(401);
+  });
+
+  it('no token on /messages → 401', async () => {
+    const res = await request.post(`/tickets/${unassignedTicketId}/messages`).send({ body: 'x' });
+    expect(res.status).toBe(401);
+  });
+});
