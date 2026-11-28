@@ -1,0 +1,292 @@
+import { query } from '../../db.js';
+import { PERMISSIONS } from '../../shared/constants.js';
+import { AppError } from '../../errors.js';
+
+// Whitelist of allowed sort columns → DB column
+const SORT_COLUMNS = {
+  created_at:      't.created_at',
+  last_message_at: 't.last_message_at',
+  priority:        't.priority',
+  status:          't.status',
+  public_ref:      't.public_ref',
+};
+
+/**
+ * Map a ticket DB row (snake_case) to camelCase JS object.
+ */
+export function mapTicket(row) {
+  if (!row) return null;
+  return {
+    id:             row.id,
+    publicRef:      row.public_ref,
+    subject:        row.subject,
+    status:         row.status,
+    priority:       row.priority,
+    requesterId:    row.requester_id ?? null,
+    requesterName:  row.requester_name ?? null,
+    requesterEmail: row.requester_email ?? null,
+    assigneeId:     row.assignee_id ?? null,
+    assigneeName:   row.assignee_name ?? null,
+    assigneeEmail:  row.assignee_email ?? null,
+    resolvedAt:     row.resolved_at ?? null,
+    lastMessageAt:  row.last_message_at,
+    createdAt:      row.created_at,
+    updatedAt:      row.updated_at ?? null,
+  };
+}
+
+/**
+ * Map a message DB row (snake_case) to camelCase JS object.
+ */
+export function mapMessage(row) {
+  if (!row) return null;
+  return {
+    id:         row.id,
+    ticketId:   row.ticket_id,
+    direction:  row.direction,
+    authorType: row.author_type,
+    authorId:   row.author_id ?? null,
+    authorName: row.author_name ?? null,
+    body:       row.body,
+    messageId:  row.message_id ?? null,
+    inReplyTo:  row.in_reply_to ?? null,
+    references: row.references ?? null,
+    createdAt:  row.created_at,
+  };
+}
+
+/**
+ * Map a ticket_event DB row (snake_case) to camelCase JS object.
+ */
+export function mapTicketEvent(row) {
+  if (!row) return null;
+  return {
+    id:        row.id,
+    ticketId:  row.ticket_id,
+    actorId:   row.actor_id ?? null,
+    actorType: row.actor_type,
+    actorName: row.actor_name ?? null,
+    eventType: row.event_type,
+    payload:   row.payload ?? {},
+    createdAt: row.created_at,
+  };
+}
+
+/**
+ * Build a scoped ticket list query.
+ * If actor lacks ticket.read.all → filter to assignee_id = actorId OR assignee_id IS NULL.
+ *
+ * @param {{ id: string, permissions: Set<string> }} actor
+ * @param {{ status?: string, priority?: string, assignee?: string, q?: string, page?: number, sort?: string }} filters
+ * @returns {{ sql: string, params: any[], countSql: string, countParams: any[] }}
+ */
+export function buildListQuery(actor, filters = {}) {
+  const { status, priority, assignee, q, page = 1, sort = 'last_message_at' } = filters;
+
+  const sortCol = SORT_COLUMNS[sort] ?? null;
+  if (!sortCol) {
+    throw new AppError(`Invalid sort column: ${sort}`, 400);
+  }
+
+  const pageNum = Math.max(1, Number(page) || 1);
+  const params = [];
+  const conditions = [];
+
+  // ── Scope filter ─────────────────────────────────────────────
+  const hasReadAll = actor.permissions.has(PERMISSIONS.TICKET_READ_ALL);
+  if (!hasReadAll) {
+    params.push(actor.id);
+    conditions.push(`(t.assignee_id = $${params.length} OR t.assignee_id IS NULL)`);
+  }
+
+  // ── Optional filters ──────────────────────────────────────────
+  if (status)   { params.push(status);   conditions.push(`t.status = $${params.length}`); }
+  if (priority) { params.push(priority); conditions.push(`t.priority = $${params.length}`); }
+  if (assignee) { params.push(assignee); conditions.push(`t.assignee_id = $${params.length}`); }
+  if (q) {
+    params.push(`%${q}%`);
+    conditions.push(`(t.subject ILIKE $${params.length} OR t.public_ref ILIKE $${params.length})`);
+  }
+
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+
+  // Pagination
+  const limit  = 25;
+  const offset = (pageNum - 1) * limit;
+  params.push(limit, offset);
+
+  const sql = `
+    SELECT
+      t.id, t.public_ref, t.subject, t.status, t.priority,
+      t.created_at, t.updated_at, t.last_message_at, t.resolved_at,
+      t.requester_id, t.assignee_id,
+      e.name  AS requester_name, e.email AS requester_email,
+      u.name  AS assignee_name
+    FROM tickets t
+    LEFT JOIN employees e ON e.id = t.requester_id
+    LEFT JOIN hr_users  u ON u.id = t.assignee_id
+    ${where}
+    ORDER BY ${sortCol} DESC
+    LIMIT $${params.length - 1} OFFSET $${params.length}
+  `;
+
+  const countParams = params.slice(0, params.length - 2);
+  const countSql = `SELECT COUNT(*) FROM tickets t ${where}`;
+
+  return { sql, params, countSql, countParams };
+}
+
+/**
+ * Find a single ticket with its full details.
+ * @param {string} id  UUID
+ */
+export async function findTicketById(id, client = null) {
+  const runner = client ? client.query.bind(client) : query;
+  const { rows } = await runner(
+    `SELECT
+       t.id, t.public_ref, t.subject, t.status, t.priority,
+       t.created_at, t.updated_at, t.last_message_at, t.resolved_at,
+       t.requester_id, t.assignee_id,
+       e.name  AS requester_name, e.email AS requester_email,
+       u.name  AS assignee_name,  u.email AS assignee_email
+     FROM tickets t
+     LEFT JOIN employees e ON e.id = t.requester_id
+     LEFT JOIN hr_users  u ON u.id = t.assignee_id
+     WHERE t.id = $1`,
+    [id]
+  );
+  return mapTicket(rows[0]);
+}
+
+/**
+ * Find messages for a ticket (ordered oldest→newest).
+ * @param {string} ticketId
+ */
+export async function findMessagesByTicketId(ticketId) {
+  const { rows } = await query(
+    `SELECT
+       m.id, m.ticket_id, m.direction, m.author_type, m.author_id,
+       m.body, m.created_at, m.message_id, m.in_reply_to, m.references,
+       COALESCE(u.name, e.name) AS author_name
+     FROM messages m
+     LEFT JOIN hr_users  u ON u.id = m.author_id AND m.author_type = 'hr'
+     LEFT JOIN employees e ON e.id = m.author_id AND m.author_type = 'employee'
+     WHERE m.ticket_id = $1
+     ORDER BY m.created_at ASC`,
+    [ticketId]
+  );
+  return rows.map(mapMessage);
+}
+
+/**
+ * Insert a new ticket.
+ * @param {object} client  PG client (for transaction)
+ * @param {object} data
+ */
+export async function insertTicket(client, { subject, requesterId, priority = 'normal', publicRef }) {
+  const { rows: [ticket] } = await client.query(
+    `INSERT INTO tickets (subject, requester_id, priority, public_ref)
+     VALUES ($1, $2, $3, $4)
+     RETURNING *`,
+    [subject, requesterId, priority, publicRef]
+  );
+  return mapTicket(ticket);
+}
+
+/**
+ * Insert a message onto a ticket.
+ */
+export async function insertMessage(
+  client,
+  { ticketId, direction, authorType, authorId = null, body, messageId = null, inReplyTo = null, references = null }
+) {
+  const { rows: [msg] } = await client.query(
+    `INSERT INTO messages (ticket_id, direction, author_type, author_id, body, message_id, in_reply_to, references)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     RETURNING *`,
+    [ticketId, direction, authorType, authorId, body, messageId, inReplyTo, references]
+  );
+  return mapMessage(msg);
+}
+
+/**
+ * Update ticket last_message_at timestamp.
+ */
+export async function touchTicketLastMessage(client, ticketId) {
+  await client.query(
+    `UPDATE tickets SET last_message_at = now(), updated_at = now() WHERE id = $1`,
+    [ticketId]
+  );
+}
+
+/**
+ * Update ticket status and/or priority.
+ * @param {object} client  PG client (for transaction)
+ * @param {string} id
+ * @param {{ status?: string, priority?: string }} updates
+ */
+export async function updateTicket(client, id, updates) {
+  const sets = [];
+  const params = [];
+
+  if (updates.status !== undefined) {
+    params.push(updates.status);
+    sets.push(`status = $${params.length}`);
+    if (updates.status === 'resolved') {
+      sets.push('resolved_at = now()');
+    }
+  }
+  if (updates.priority !== undefined) {
+    params.push(updates.priority);
+    sets.push(`priority = $${params.length}`);
+  }
+  sets.push('updated_at = now()');
+
+  params.push(id);
+  const { rows: [ticket] } = await client.query(
+    `UPDATE tickets SET ${sets.join(', ')} WHERE id = $${params.length} RETURNING *`,
+    params
+  );
+  return mapTicket(ticket);
+}
+
+/**
+ * Update ticket assignee.
+ * @param {object} client
+ * @param {string} ticketId
+ * @param {string|null} assigneeId
+ */
+export async function updateTicketAssignee(client, ticketId, assigneeId) {
+  const { rows: [ticket] } = await client.query(
+    `UPDATE tickets SET assignee_id = $1, updated_at = now() WHERE id = $2 RETURNING *`,
+    [assigneeId, ticketId]
+  );
+  return mapTicket(ticket);
+}
+
+/**
+ * Insert a ticket_event audit row.
+ */
+export async function insertTicketEvent(client, { ticketId, actorId = null, actorType = 'hr', eventType, payload }) {
+  await client.query(
+    `INSERT INTO ticket_events (ticket_id, actor_id, actor_type, event_type, payload)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [ticketId, actorId, actorType, eventType, JSON.stringify(payload ?? {})]
+  );
+}
+
+/**
+ * Find ticket events (audit trail).
+ */
+export async function findTicketEvents(ticketId) {
+  const { rows } = await query(
+    `SELECT te.id, te.ticket_id, te.actor_id, te.event_type, te.payload, te.created_at, te.actor_type,
+            u.name AS actor_name
+     FROM ticket_events te
+     LEFT JOIN hr_users u ON u.id = te.actor_id
+     WHERE te.ticket_id = $1
+     ORDER BY te.created_at ASC`,
+    [ticketId]
+  );
+  return rows.map(mapTicketEvent);
+}

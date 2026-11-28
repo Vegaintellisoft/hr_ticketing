@@ -2,11 +2,11 @@ import { Routes, Route, Navigate } from 'react-router-dom'
 import LoginPage from './pages/LoginPage'
 import AppShell from './components/AppShell'
 import { RequireAuth } from './components/RequireAuth'
+import TicketListPage from './pages/TicketListPage'
+import TicketDetailPage from './pages/TicketDetailPage'
 
-// Placeholder pages (built out in Phase 2)
-function TicketListPage()   { return <h2>Tickets (coming soon)</h2> }
-function TicketDetailPage() { return <h2>Ticket Detail (coming soon)</h2> }
-function AdminUsersPage()   { return <h2>Users (coming soon)</h2> }
+// Placeholder pages (built out in Phase 4)
+function AdminUsersPage() { return <h2>Users (coming soon)</h2> }
 
 function App() {
   return (

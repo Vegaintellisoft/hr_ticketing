@@ -21,6 +21,15 @@ export const ticketUpdateSchema = z.object({
   message: 'At least one of status or priority must be provided',
 });
 
+export const ticketListQuerySchema = z.object({
+  status:   z.enum(STATUSES).optional().or(z.literal('')).transform((v) => v || undefined),
+  priority: z.enum(PRIORITIES).optional().or(z.literal('')).transform((v) => v || undefined),
+  assignee: z.string().uuid().optional().or(z.literal('')).transform((v) => v || undefined),
+  q:        z.string().max(200).optional().transform((v) => (v?.trim() ? v.trim() : undefined)),
+  page:     z.coerce.number().int().min(1).optional().default(1),
+  sort:     z.string().optional().default('last_message_at'),
+});
+
 // ── Message / Reply ───────────────────────────────────────────
 export const replySchema = z.object({
   body:     z.string().min(1),
