@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Navigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '../lib/api'
-import { usePermission } from '../context/AuthContext'
+import { usePermission, useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { PERMISSIONS } from '../lib/permissions'
 
@@ -18,6 +18,7 @@ interface HrUser {
 const ROLES = ['admin', 'agent', 'viewer'] as const
 
 export default function AdminUsersPage() {
+  const { user: currentUser } = useAuth()
   const canManageUsers = usePermission(PERMISSIONS.USER_MANAGE)
   const { showToast, showApiError } = useToast()
   const qc = useQueryClient()
@@ -169,8 +170,14 @@ export default function AdminUsersPage() {
                 </td>
                 <td style={td}>
                   <button
+                    disabled={u.id === currentUser?.id && u.isActive}
+                    title={u.id === currentUser?.id ? 'You cannot deactivate your own account' : undefined}
                     onClick={() => updateMutation.mutate({ id: u.id, payload: { isActive: !u.isActive } })}
-                    style={toggleBtn}
+                    style={{
+                      ...toggleBtn,
+                      opacity: u.id === currentUser?.id && u.isActive ? 0.5 : 1,
+                      cursor: u.id === currentUser?.id && u.isActive ? 'not-allowed' : 'pointer',
+                    }}
                   >
                     {u.isActive ? 'Deactivate' : 'Activate'}
                   </button>

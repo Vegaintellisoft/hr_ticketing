@@ -34,7 +34,7 @@ router.post('/', async (req, res, next) => {
 router.patch('/:id', async (req, res, next) => {
   try {
     const body = updateUserSchema.parse(req.body);
-    const user = await updateHrUser(req.params.id, body);
+    const user = await updateHrUser(req.params.id, body, req.user.id);
     res.json(user);
   } catch (err) {
     next(err);

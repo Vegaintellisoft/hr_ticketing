@@ -40,7 +40,11 @@ export async function createHrUser({ email, name, password, role }) {
  * Update an HR user's role and/or active status.
  * Deactivating increments token_version to revoke existing JWTs.
  */
-export async function updateHrUser(userId, { role, isActive }) {
+export async function updateHrUser(userId, { role, isActive }, actorId = null) {
+  if (actorId && actorId === userId && isActive === false) {
+    throw new AppError('You cannot deactivate your own account', 400);
+  }
+
   return withTransaction(async (client) => {
     const existing = await findHrUserWithRolesById(client, userId);
     if (!existing) {
