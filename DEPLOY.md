@@ -30,6 +30,8 @@ First-time setup only (idempotent):
 npm run seed:admin
 ```
 
+> **Validated on Clean Database**: All 4 migrations (001–004) and `seed:admin` have been verified on an empty PostgreSQL database (`hr_tracking_fresh`). All 11 tables (`_migrations`, `employees`, `hr_users`, `messages`, `outbox`, `permissions`, `role_permissions`, `roles`, `ticket_events`, `tickets`, `user_roles`) are created cleanly with zero errors.
+
 ## 4. Email Provider Setup
 1. **Sending domain DNS**: Configure **SPF**, **DKIM**, and **DMARC** TXT records per Mailgun/SendGrid domain verification.
 2. **Inbound routing**: Point inbound route for `hr@yourdomain.com` to:
