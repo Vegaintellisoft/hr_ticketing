@@ -276,6 +276,38 @@ export async function insertTicketEvent(client, { ticketId, actorId = null, acto
 }
 
 /**
+ * Find message_id chain for a ticket so outbound emails set In-Reply-To and References properly.
+ */
+export async function findThreadHeadersForTicket(client, ticketId) {
+  const { rows } = await client.query(
+    `SELECT message_id, direction
+     FROM messages
+     WHERE ticket_id = $1 AND message_id IS NOT NULL
+     ORDER BY created_at ASC`,
+    [ticketId]
+  );
+  const allIds = rows.map((r) => r.message_id);
+  const lastInbound = [...rows].reverse().find((r) => r.direction === 'inbound');
+  const inReplyTo = lastInbound?.message_id ?? allIds.at(-1) ?? null;
+  return { inReplyTo, references: allIds };
+}
+
+/**
+ * Find the latest outbound HR message on a ticket (for resolution email summary).
+ */
+export async function findLastHrOutboundMessage(client, ticketId) {
+  const { rows } = await client.query(
+    `SELECT body
+     FROM messages
+     WHERE ticket_id = $1 AND direction = 'outbound' AND author_type = 'hr'
+     ORDER BY created_at DESC
+     LIMIT 1`,
+    [ticketId]
+  );
+  return rows[0]?.body ?? null;
+}
+
+/**
  * Find ticket events (audit trail).
  */
 export async function findTicketEvents(ticketId) {

@@ -1,9 +1,12 @@
+import crypto from 'crypto';
 import { query, withTransaction } from '../../db.js';
 import {
   buildListQuery,
   mapTicket,
   findTicketById,
   findMessagesByTicketId,
+  findThreadHeadersForTicket,
+  findLastHrOutboundMessage,
   insertMessage,
   touchTicketLastMessage,
   updateTicket,
@@ -11,6 +14,7 @@ import {
   insertTicketEvent,
   findTicketEvents,
 } from './tickets.queries.js';
+import { enqueueOutbox } from '../outbox/outbox.queries.js';
 import { PERMISSIONS } from '../../shared/constants.js';
 import { NotFoundError, ForbiddenError } from '../../errors.js';
 
@@ -135,6 +139,26 @@ export async function changeTicketStatus(actor, ticketId, updates) {
       payload:   { from: ticket.status, to: updated.status, priority: updated.priority },
     });
 
+    // Task 31: Enqueue resolution email on transition to resolved
+    if (updates.status === 'resolved' && ticket.requesterEmail) {
+      const lastHrMsg = await findLastHrOutboundMessage(client, ticketId);
+      const { inReplyTo, references } = await findThreadHeadersForTicket(client, ticketId);
+      const summary = lastHrMsg
+        ? `\n\nLast HR message:\n${lastHrMsg}`
+        : '';
+
+      await enqueueOutbox(client, {
+        from:    process.env.EMAIL_FROM || 'hr@example.com',
+        to:      ticket.requesterEmail,
+        subject: `Your ticket [${ticket.publicRef}] has been resolved`,
+        text:    `Hello ${ticket.requesterName || 'there'},\n\nYour HR ticket [${ticket.publicRef}] "${ticket.subject}" has been marked as resolved.${summary}\n\nIf you need further help, simply reply to this email.`,
+        headers: {
+          ...(inReplyTo ? { 'In-Reply-To': inReplyTo } : {}),
+          ...(references.length ? { References: references.join(' ') } : {}),
+        },
+      });
+    }
+
     return updated;
   });
 }
@@ -163,12 +187,27 @@ export async function postReply(actor, ticketId, { body, internal = false }) {
     }
 
     const direction = internal ? 'internal' : 'outbound';
+    let outMessageId = null;
+    let inReplyTo = null;
+    let references = [];
+
+    if (!internal) {
+      const domain = (process.env.EMAIL_FROM || 'hr@example.com').split('@')[1] || 'hr.local';
+      outMessageId = `<${crypto.randomUUID()}@${domain}>`;
+      const headers = await findThreadHeadersForTicket(client, ticketId);
+      inReplyTo = headers.inReplyTo;
+      references = headers.references;
+    }
+
     const msg = await insertMessage(client, {
       ticketId,
       direction,
       authorType: 'hr',
       authorId:   actor.id,
       body,
+      messageId:  outMessageId,
+      inReplyTo,
+      references: references.length ? references : null,
     });
 
     await touchTicketLastMessage(client, ticketId);
@@ -180,7 +219,22 @@ export async function postReply(actor, ticketId, { body, internal = false }) {
       payload:   { messageId: msg.id, internal },
     });
 
-    // Phase 3: enqueue outbox email for outbound replies (added in Task 29)
+    // Task 29: Enqueue outbound email for non-internal HR replies
+    if (!internal && ticket.requesterEmail) {
+      const cleanSubject = ticket.subject.replace(/^Re:\s*/i, '');
+      await enqueueOutbox(client, {
+        from:    process.env.EMAIL_FROM || 'hr@example.com',
+        to:      ticket.requesterEmail,
+        subject: `Re: [${ticket.publicRef}] ${cleanSubject}`,
+        text:    body,
+        headers: {
+          'Message-ID': outMessageId,
+          ...(inReplyTo ? { 'In-Reply-To': inReplyTo } : {}),
+          ...(references.length ? { References: references.join(' ') } : {}),
+        },
+      });
+    }
+
     return msg;
   });
 }
