@@ -1,6 +1,8 @@
 import express from 'express';
 import { query } from './db.js';
 import errorHandler from './middleware/errorHandler.js';
+import authRoutes from './features/auth/auth.routes.js';
+import usersRoutes from './features/users/users.routes.js';
 
 const app = express();
 
@@ -17,8 +19,9 @@ app.get('/health', async (_req, res, next) => {
   }
 });
 
-// ── Routes (added per phase) ──────────────────────────────────
-// Placeholder — routes will be registered here as features are built
+// ── Routes ────────────────────────────────────────────────────
+app.use('/auth', authRoutes);
+app.use('/hr-users', usersRoutes);
 
 // ── Central error handler (must be last) ─────────────────────
 app.use(errorHandler);
