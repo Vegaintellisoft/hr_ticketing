@@ -10,6 +10,7 @@
     "migrate": "node scripts/migrate.js",
     "migrate:create": "node scripts/migrate-create.js",
     "seed:admin": "node scripts/seed-admin.js",
+    "db:clean": "node scripts/clean-db.js",
     "outbox": "node scripts/outbox-worker.js",
     "start:inbox": "node scripts/inbox-worker.js",
     "auth:outlook": "node scripts/auth-outlook.js",

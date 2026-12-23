@@ -25,6 +25,7 @@ npm-debug.log*
 .pm2/
 
 # Database dumps & deployment archives
+/*.sql
 *.dump
 *.sql.gz
 *.tar.gz

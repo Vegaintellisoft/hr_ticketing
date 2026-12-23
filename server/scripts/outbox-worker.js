@@ -65,8 +65,11 @@ async function tick() {
   }
 }
 
-// Start loop only when executed directly as a CLI worker
-const isMain = process.argv[1]?.endsWith('outbox-worker.js');
+// Start loop when executed directly or under PM2 (skip when imported by Vitest)
+const isMain =
+  !process.env.VITEST &&
+  (process.argv[1]?.endsWith('outbox-worker.js') ||
+    process.env.pm_exec_path?.endsWith('outbox-worker.js'));
 if (isMain) {
   logger.info('Outbox worker started (5s interval)');
   tick();

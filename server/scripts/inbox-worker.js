@@ -366,8 +366,11 @@ async function tick() {
   }
 }
 
-// Start loop only when executed directly as a CLI worker
-const isMain = process.argv[1]?.endsWith('inbox-worker.js');
+// Start loop when executed directly or under PM2 (skip when imported by Vitest)
+const isMain =
+  !process.env.VITEST &&
+  (process.argv[1]?.endsWith('inbox-worker.js') ||
+    process.env.pm_exec_path?.endsWith('inbox-worker.js'));
 if (isMain) {
   const mode = useMicrosoftGraph() ? 'Microsoft Graph' : 'IMAP';
   logger.info(`Inbox worker started (${mode}, 30s interval, ${LOOKBACK_DAYS}-day lookback)`);
