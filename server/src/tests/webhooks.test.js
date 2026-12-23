@@ -27,7 +27,7 @@ beforeAll(async () => {
   process.env.INBOUND_WEBHOOK_SECRET = WEBHOOK_SECRET;
   process.env.EMAIL_DEV_LOG = 'true';
   adminUser = await seedTestUser({ email: TEST_EMAILS[0], name: 'Email Admin', role: 'admin' });
-  agentUser = await seedTestUser({ email: TEST_EMAILS[1], name: 'Email Agent', role: 'agent' });
+  agentUser = await seedTestUser({ email: TEST_EMAILS[1], name: 'Email HR',    role: 'hr' });
 });
 
 afterAll(async () => {
@@ -120,7 +120,7 @@ describe('Email pipeline & threading (Tasks 27–33)', () => {
     expect(res.body.ticket.id).toBe(ticketId);
   });
 
-  it('HR reply enqueues outbox email with Re: [TKT-xxx] and In-Reply-To; internal note does not', async () => {
+  it('HR reply enqueues outbox email with Re: subject (no ticket ref exposed) and In-Reply-To; internal note does not', async () => {
     const adminToken = await loginAs(adminUser);
 
     // Assign to agentUser so agent can reply
@@ -142,7 +142,8 @@ describe('Email pipeline & threading (Tasks 27–33)', () => {
       `SELECT * FROM outbox WHERE payload->>'to' = 'requester-e2e@example.com' ORDER BY created_at DESC LIMIT 1`
     );
     expect(outboxAfterReply.length).toBe(1);
-    expect(outboxAfterReply[0].payload.subject).toContain(`[${publicRef}]`);
+    expect(outboxAfterReply[0].payload.subject).toBe('Re: PTO Balance Question');
+    expect(outboxAfterReply[0].payload.subject).not.toContain(publicRef);
     expect(outboxAfterReply[0].payload.headers['In-Reply-To']).toBeTruthy();
 
     // Internal note → NO outbox row
@@ -201,5 +202,122 @@ describe('Email pipeline & threading (Tasks 27–33)', () => {
       .set('Authorization', `Bearer ${await loginAs(adminUser)}`);
     expect(adminRes.status).toBe(200);
     expect(Array.isArray(adminRes.body.data)).toBe(true);
+  });
+
+  it('saves inbound attachment and allows authorized download', async () => {
+    const fileContent = Buffer.from('Hello attachment bytes', 'utf8');
+    const attPayload = {
+      from: 'requester-e2e@example.com',
+      subject: `Re: [${publicRef}] Attachment check`,
+      text: 'Please see attached PDF.',
+      message_id: `<inbound-att-${Date.now()}@example.com>`,
+      attachments: [
+        {
+          filename: 'payslip.txt',
+          contentType: 'text/plain',
+          contentBytes: fileContent.toString('base64'),
+        },
+      ],
+    };
+
+    const res = await request
+      .post('/webhooks/inbound-email')
+      .set('x-webhook-signature', `sha256=${signBody(attPayload)}`)
+      .send(attPayload);
+
+    expect(res.status).toBe(200);
+    expect(res.body.attachments?.length).toBe(1);
+    const attId = res.body.attachments[0].id;
+
+    const adminToken = await loginAs(adminUser);
+    const detail = await request
+      .get(`/tickets/${ticketId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(detail.status).toBe(200);
+    const lastMsg = detail.body.messages.at(-1);
+    expect(lastMsg.attachments).toHaveLength(1);
+    expect(lastMsg.attachments[0]).toMatchObject({
+      id: attId,
+      filename: 'payslip.txt',
+      contentType: 'text/plain',
+      sizeBytes: fileContent.length,
+    });
+
+    const dlRes = await request
+      .get(`/tickets/${ticketId}/attachments/${attId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(dlRes.status).toBe(200);
+    expect(dlRes.headers['content-disposition']).toContain('payslip.txt');
+    expect(dlRes.text).toBe('Hello attachment bytes');
+  });
+
+  it('saves outbound HR reply attachment and queues messageDbId for outbox', async () => {
+    const adminToken = await loginAs(adminUser);
+    const replyContent = Buffer.from('HR policy PDF bytes', 'utf8');
+
+    const replyRes = await request
+      .post(`/tickets/${ticketId}/messages`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        body: 'See attached HR policy.',
+        attachments: [
+          {
+            filename: 'hr-policy.pdf',
+            contentType: 'application/pdf',
+            contentBytes: replyContent.toString('base64'),
+          },
+        ],
+      });
+
+    expect(replyRes.status).toBe(201);
+    expect(replyRes.body.attachments).toHaveLength(1);
+    expect(replyRes.body.attachments[0]).toMatchObject({
+      filename: 'hr-policy.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: replyContent.length,
+    });
+
+    const { rows: outboxRows } = await query(
+      `SELECT * FROM outbox WHERE payload->>'messageDbId' = $1`,
+      [replyRes.body.id]
+    );
+    expect(outboxRows).toHaveLength(1);
+
+    await withTransaction(async (c) =>
+      c.query(`DELETE FROM outbox WHERE payload->>'to' = 'requester-e2e@example.com'`)
+    );
+  });
+
+  it('creates a new ticket when employee sends another email on an already closed ticket', async () => {
+    const adminToken = await loginAs(adminUser);
+    const detail = await request
+      .get(`/tickets/${ticketId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    const prevMsgId = detail.body.messages[0].messageId;
+
+    const closeRes = await request
+      .patch(`/tickets/${ticketId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'closed' });
+    expect(closeRes.status).toBe(200);
+
+    const followUp = {
+      from: 'requester-e2e@example.com',
+      subject: 'Re: PTO Balance Question',
+      text: 'I have another question after closing.',
+      message_id: `<inbound-after-close-${Date.now()}@example.com>`,
+      in_reply_to: prevMsgId,
+      references: [prevMsgId],
+    };
+
+    const res = await request
+      .post('/webhooks/inbound-email')
+      .set('x-webhook-signature', `sha256=${signBody(followUp)}`)
+      .send(followUp);
+
+    expect(res.status).toBe(201);
+    expect(res.body.created).toBe(true);
+    expect(res.body.ticket.id).not.toBe(ticketId);
+    createdTicketIds.push(res.body.ticket.id);
   });
 });

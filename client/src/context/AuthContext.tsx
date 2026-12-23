@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useCallback, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import api from '../lib/api'
 
 interface User {
@@ -20,6 +21,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient()
   const [token, setToken] = useState<string | null>(
     () => localStorage.getItem('token')
   )
@@ -29,12 +31,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   })
 
   const login = useCallback(async (email: string, password: string) => {
+    queryClient.clear()
     const { data } = await api.post('/auth/login', { email, password })
     localStorage.setItem('token', data.token)
     localStorage.setItem('user', JSON.stringify(data.user))
     setToken(data.token)
     setUser(data.user)
-  }, [])
+  }, [queryClient])
 
   const logout = useCallback(async () => {
     try {
@@ -44,9 +47,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     localStorage.removeItem('token')
     localStorage.removeItem('user')
+    queryClient.clear()
     setToken(null)
     setUser(null)
-  }, [])
+  }, [queryClient])
 
   const hasPermission = useCallback(
     (key: string) => !!user?.permissions?.includes(key),

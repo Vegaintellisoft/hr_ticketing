@@ -44,21 +44,50 @@ export function parseEmailAddress(raw) {
 }
 
 /**
- * Normalize an inbound email webhook payload (supports Mailgun, SendGrid, and generic JSON).
+ * Convert basic HTML email bodies to readable plain text when no text/plain part is present.
+ * @param {string|null|undefined} html
+ * @returns {string}
+ */
+export function htmlToText(html) {
+  if (!html) return '';
+  return String(html)
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n\n')
+    .replace(/<\/div>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ +([,.;:!?])/g, '$1')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Normalize an inbound email payload (supports Mailgun, SendGrid, IMAP, and generic JSON).
  */
 export function normalizeInboundPayload(body) {
   const fromParsed = parseEmailAddress(body.from || body.sender || '');
   const messageId  = (body.message_id || body['Message-Id'] || body['Message-ID'] || '').trim() || null;
   const inReplyTo  = (body.in_reply_to || body['In-Reply-To'] || '').trim() || null;
   const references = parseReferences(body.references || body['References']);
+  const html       = body.html || body['body-html'] || null;
+  const rawText    = (body.text || body['body-plain'] || body['stripped-text'] || '').trim();
 
   return {
     from:       fromParsed.email,
     fromName:   body.from_name || fromParsed.name,
     to:         (body.to || body.recipient || '').trim().toLowerCase(),
     subject:    (body.subject || '(no subject)').trim(),
-    text:       (body.text || body['body-plain'] || body['stripped-text'] || '').trim(),
-    html:       body.html || body['body-html'] || null,
+    text:       rawText || htmlToText(html),
+    html,
     messageId:  messageId || `<generated-${crypto.randomUUID()}@inbound.local>`,
     inReplyTo,
     references,

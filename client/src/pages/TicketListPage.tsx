@@ -1,8 +1,12 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import api from '../lib/api'
-import { usePermission } from '../context/AuthContext'
+import { useAuth, usePermission } from '../context/AuthContext'
 import { PERMISSIONS } from '../lib/permissions'
+import { formatStatusLabel } from '../lib/status'
+import { formatRoleLabel } from '../lib/roles'
+import NewTicketModal from '../components/NewTicketModal'
 import {
   Search,
   ChevronLeft,
@@ -10,6 +14,8 @@ import {
   Inbox,
   User,
   AlertCircle,
+  Plus,
+  MailX,
 } from 'lucide-react'
 
 interface Ticket {
@@ -18,6 +24,7 @@ interface Ticket {
   subject: string
   status: string
   priority: string
+  suppressEmail?: boolean
   requesterName: string | null
   requesterEmail?: string | null
   assigneeName: string | null
@@ -34,16 +41,23 @@ export default function TicketListPage() {
   const sort     = searchParams.get('sort') || 'last_message_at'
   const q        = searchParams.get('q') || ''
 
+  const { user } = useAuth()
   const canManageUsers = usePermission(PERMISSIONS.USER_MANAGE)
+  const canCreateTicket =
+    usePermission(PERMISSIONS.TICKET_CREATE) ||
+    usePermission(PERMISSIONS.TICKET_REPLY) ||
+    canManageUsers
+
+  const [isNewModalOpen, setIsNewModalOpen] = useState(false)
 
   const { data: hrUsers } = useQuery({
-    queryKey: ['hr-users'],
+    queryKey: ['hr-users', user?.id],
     queryFn: () => api.get('/hr-users').then((r) => r.data.data ?? []),
     enabled: canManageUsers,
   })
 
   const { data, isLoading, isError } = useQuery({
-    queryKey: ['tickets', { page, status, priority, assignee, sort, q }],
+    queryKey: ['tickets', user?.id, { page, status, priority, assignee, sort, q }],
     queryFn: () =>
       api.get('/tickets', {
         params: {
@@ -88,7 +102,7 @@ export default function TicketListPage() {
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-            Pending
+            {formatStatusLabel('pending')}
           </span>
         )
       case 'resolved':
@@ -156,13 +170,23 @@ export default function TicketListPage() {
             Manage inquiries, assign support requests, and track SLA resolutions.
           </p>
         </div>
-        {data && (
-          <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
+          {data && (
             <span className="text-xs font-medium text-slate-500 bg-white border border-slate-200 px-3 py-1.5 rounded-lg shadow-sm">
               <strong className="text-slate-800 font-semibold">{data.total}</strong> total tickets
             </span>
-          </div>
-        )}
+          )}
+          {canCreateTicket && (
+            <button
+              type="button"
+              onClick={() => setIsNewModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>New Ticket</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Filter Toolbar (Flex row above table) */}
@@ -185,12 +209,12 @@ export default function TicketListPage() {
         <select
           value={status}
           onChange={(e) => setFilter('status', e.target.value)}
-          className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 capitalize transition-colors text-slate-700"
+          className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors text-slate-700"
         >
           <option value="">All Statuses</option>
           {['open', 'pending', 'resolved', 'closed'].map((s) => (
             <option key={s} value={s}>
-              {s}
+              {formatStatusLabel(s)}
             </option>
           ))}
         </select>
@@ -220,6 +244,7 @@ export default function TicketListPage() {
             {(hrUsers ?? []).map((u: any) => (
               <option key={u.id} value={u.id}>
                 {u.name}
+                {u.roles?.[0] ? ` (${formatRoleLabel(u.roles[0])})` : ''}
               </option>
             ))}
           </select>
@@ -261,7 +286,7 @@ export default function TicketListPage() {
             </div>
             <h4 className="text-sm font-semibold text-slate-800">No tickets found</h4>
             <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-              There are no tickets matching your current search query or applied filters.
+              No tickets found. Create one manually or wait for inbound emails.
             </p>
           </div>
         ) : (
@@ -301,7 +326,18 @@ export default function TicketListPage() {
                   >
                     {/* Ref */}
                     <td className="px-6 py-4 text-sm font-mono font-semibold text-indigo-600 whitespace-nowrap">
-                      {t.publicRef}
+                      <div className="flex items-center gap-1.5">
+                        <span>{t.publicRef}</span>
+                        {t.suppressEmail && (
+                          <span
+                            title="Testing mode: no emails sent"
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold bg-amber-50 text-amber-700 border border-amber-200"
+                          >
+                            <MailX className="w-3 h-3" />
+                            <span>No Email</span>
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     {/* Subject */}
@@ -384,6 +420,11 @@ export default function TicketListPage() {
           </div>
         )}
       </div>
+
+      <NewTicketModal
+        isOpen={isNewModalOpen}
+        onClose={() => setIsNewModalOpen(false)}
+      />
     </div>
   )
 }

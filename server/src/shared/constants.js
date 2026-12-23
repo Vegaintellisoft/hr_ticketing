@@ -3,7 +3,7 @@ export const STATUSES = /** @type {const} */ (['open', 'pending', 'resolved', 'c
 export const PRIORITIES = /** @type {const} */ (['low', 'normal', 'high', 'urgent']);
 
 // RBAC
-export const ROLES = /** @type {const} */ (['admin', 'agent', 'viewer']);
+export const ROLES = /** @type {const} */ (['admin', 'hr', 'finance', 'business_management']);
 
 export const PERMISSIONS = /** @type {const} */ ({
   TICKET_READ_ALL:    'ticket.read.all',

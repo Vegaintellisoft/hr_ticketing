@@ -7,7 +7,8 @@ export default function LoginPage() {
   const { login } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
-  const from = (location.state as any)?.from?.pathname || '/tickets'
+  const rawFrom = (location.state as any)?.from?.pathname
+  const from = !rawFrom || rawFrom === '/' ? '/dashboard' : rawFrom
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')

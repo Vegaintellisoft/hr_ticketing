@@ -28,6 +28,7 @@ export function mapTicket(row) {
     assigneeId:     row.assignee_id ?? null,
     assigneeName:   row.assignee_name ?? null,
     assigneeEmail:  row.assignee_email ?? null,
+    suppressEmail:  Boolean(row.suppress_email),
     resolvedAt:     row.resolved_at ?? null,
     lastMessageAt:  row.last_message_at,
     createdAt:      row.created_at,
@@ -74,7 +75,7 @@ export function mapTicketEvent(row) {
 
 /**
  * Build a scoped ticket list query.
- * If actor lacks ticket.read.all → filter to assignee_id = actorId OR assignee_id IS NULL.
+ * If actor lacks ticket.read.all → filter strictly to assignee_id = actorId.
  *
  * @param {{ id: string, permissions: Set<string> }} actor
  * @param {{ status?: string, priority?: string, assignee?: string, q?: string, page?: number, sort?: string }} filters
@@ -96,7 +97,7 @@ export function buildListQuery(actor, filters = {}) {
   const hasReadAll = actor.permissions.has(PERMISSIONS.TICKET_READ_ALL);
   if (!hasReadAll) {
     params.push(actor.id);
-    conditions.push(`(t.assignee_id = $${params.length} OR t.assignee_id IS NULL)`);
+    conditions.push(`t.assignee_id = $${params.length}`);
   }
 
   // ── Optional filters ──────────────────────────────────────────
@@ -117,7 +118,7 @@ export function buildListQuery(actor, filters = {}) {
 
   const sql = `
     SELECT
-      t.id, t.public_ref, t.subject, t.status, t.priority,
+      t.id, t.public_ref, t.subject, t.status, t.priority, t.suppress_email,
       t.created_at, t.updated_at, t.last_message_at, t.resolved_at,
       t.requester_id, t.assignee_id,
       e.name  AS requester_name, e.email AS requester_email,
@@ -144,7 +145,7 @@ export async function findTicketById(id, client = null) {
   const runner = client ? client.query.bind(client) : query;
   const { rows } = await runner(
     `SELECT
-       t.id, t.public_ref, t.subject, t.status, t.priority,
+       t.id, t.public_ref, t.subject, t.status, t.priority, t.suppress_email,
        t.created_at, t.updated_at, t.last_message_at, t.resolved_at,
        t.requester_id, t.assignee_id,
        e.name  AS requester_name, e.email AS requester_email,
@@ -183,12 +184,15 @@ export async function findMessagesByTicketId(ticketId) {
  * @param {object} client  PG client (for transaction)
  * @param {object} data
  */
-export async function insertTicket(client, { subject, requesterId, priority = 'normal', publicRef }) {
+export async function insertTicket(
+  client,
+  { subject, requesterId, assigneeId = null, priority = 'normal', publicRef, suppressEmail = false }
+) {
   const { rows: [ticket] } = await client.query(
-    `INSERT INTO tickets (subject, requester_id, priority, public_ref)
-     VALUES ($1, $2, $3, $4)
+    `INSERT INTO tickets (subject, requester_id, assignee_id, priority, public_ref, suppress_email)
+     VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING *`,
-    [subject, requesterId, priority, publicRef]
+    [subject, requesterId, assigneeId, priority, publicRef, Boolean(suppressEmail)]
   );
   return mapTicket(ticket);
 }
@@ -234,6 +238,8 @@ export async function updateTicket(client, id, updates) {
     sets.push(`status = $${params.length}`);
     if (updates.status === 'resolved') {
       sets.push('resolved_at = now()');
+    } else if (updates.status === 'open' || updates.status === 'pending') {
+      sets.push('resolved_at = NULL');
     }
   }
   if (updates.priority !== undefined) {
@@ -321,4 +327,102 @@ export async function findTicketEvents(ticketId) {
     [ticketId]
   );
   return rows.map(mapTicketEvent);
+}
+
+/**
+ * Sync an outbound message's message_id with the provider's actual Internet Message-ID.
+ */
+export async function updateMessageExternalId(client, messageDbId, externalMessageId) {
+  if (!messageDbId || !externalMessageId) return;
+  await client.query(
+    `UPDATE messages
+     SET message_id = $1
+     WHERE id = $2
+       AND NOT EXISTS (SELECT 1 FROM messages WHERE message_id = $1 AND id <> $2)`,
+    [externalMessageId, messageDbId]
+  );
+}
+
+/**
+ * Map an attachment metadata row (snake_case) to camelCase JS object.
+ */
+export function mapAttachment(row) {
+  if (!row) return null;
+  return {
+    id:          row.id,
+    ticketId:    row.ticket_id,
+    messageId:   row.message_id,
+    filename:    row.filename,
+    contentType: row.content_type,
+    sizeBytes:   Number(row.size_bytes ?? 0),
+    isInline:    Boolean(row.is_inline),
+    createdAt:   row.created_at,
+  };
+}
+
+/**
+ * Insert a message attachment inside a transaction.
+ */
+export async function insertAttachment(
+  client,
+  { ticketId, messageId, filename, contentType = 'application/octet-stream', sizeBytes, isInline = false, content }
+) {
+  const { rows: [att] } = await client.query(
+    `INSERT INTO attachments (ticket_id, message_id, filename, content_type, size_bytes, is_inline, content)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     RETURNING id, ticket_id, message_id, filename, content_type, size_bytes, is_inline, created_at`,
+    [ticketId, messageId, filename, contentType, sizeBytes ?? content.length, Boolean(isInline), content]
+  );
+  return mapAttachment(att);
+}
+
+/**
+ * Find attachment metadata (without binary content) for all messages on a ticket.
+ */
+export async function findAttachmentsByTicketId(ticketId) {
+  const { rows } = await query(
+    `SELECT id, ticket_id, message_id, filename, content_type, size_bytes, is_inline, created_at
+     FROM attachments
+     WHERE ticket_id = $1
+     ORDER BY created_at ASC`,
+    [ticketId]
+  );
+  return rows.map(mapAttachment);
+}
+
+/**
+ * Find a single attachment with binary content scoped to ticketId.
+ */
+export async function findAttachmentContentById(ticketId, attachmentId) {
+  const { rows } = await query(
+    `SELECT id, ticket_id, message_id, filename, content_type, size_bytes, is_inline, content, created_at
+     FROM attachments
+     WHERE id = $1 AND ticket_id = $2
+     LIMIT 1`,
+    [attachmentId, ticketId]
+  );
+  if (!rows[0]) return null;
+  return {
+    ...mapAttachment(rows[0]),
+    content: rows[0].content,
+  };
+}
+
+/**
+ * Find all attachments (including binary content) belonging to a single message.
+ */
+export async function findAttachmentsWithContentByMessageId(client, messageId) {
+  if (!messageId) return [];
+  const runner = client ? client.query.bind(client) : query;
+  const { rows } = await runner(
+    `SELECT id, ticket_id, message_id, filename, content_type, size_bytes, is_inline, content, created_at
+     FROM attachments
+     WHERE message_id = $1
+     ORDER BY created_at ASC`,
+    [messageId]
+  );
+  return rows.map((r) => ({
+    ...mapAttachment(r),
+    content: r.content,
+  }));
 }

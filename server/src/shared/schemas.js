@@ -31,9 +31,17 @@ export const ticketListQuerySchema = z.object({
 });
 
 // ── Message / Reply ───────────────────────────────────────────
+export const replyAttachmentSchema = z.object({
+  filename:     z.string().min(1).max(255),
+  contentType:  z.string().min(1).max(200).optional().default('application/octet-stream'),
+  contentBytes: z.string().min(1),
+});
+
 export const replySchema = z.object({
-  body:     z.string().min(1),
-  internal: z.boolean().optional().default(false),
+  body:        z.string().min(1),
+  internal:    z.boolean().optional().default(false),
+  skipEmail:   z.boolean().optional().default(false),
+  attachments: z.array(replyAttachmentSchema).max(10).optional().default([]),
 });
 
 // ── Assign ────────────────────────────────────────────────────
@@ -57,25 +65,66 @@ export const updateUserSchema = z.object({
 });
 
 // ── Employee directory ───────────────────────────────────────────────────────
+const nullableTrimmed = (max = 255) =>
+  z.string().max(max).optional().nullable().transform((v) => {
+    if (v === undefined) return undefined;
+    const t = v?.trim();
+    return t ? t : null;
+  });
+
+const nullableEmail = z
+  .union([z.string().email(), z.literal(''), z.null()])
+  .optional()
+  .transform((v) => {
+    if (v === undefined) return undefined;
+    const t = v?.trim().toLowerCase();
+    return t ? t : null;
+  });
+
+const employeeMasterFields = {
+  department:          nullableTrimmed(100),
+  companyMailId:       nullableEmail,
+  personalMailId:      nullableEmail,
+  clientCompany:       nullableTrimmed(200),
+  responsibleHrVp:     nullableTrimmed(200),
+  responsibleHrVpMail: nullableEmail,
+  dateOfJoining:       nullableTrimmed(30),
+  phoneNumber:         nullableTrimmed(50),
+  employeeId:          nullableTrimmed(100),
+  rmName:              nullableTrimmed(200),
+  rmMail:              nullableEmail,
+};
+
 export const createEmployeeSchema = z.object({
-  email:      z.string().email(),
-  name:       z.string().min(1).max(200),
-  department: z.string().max(100).optional().nullable(),
+  email: z.string().email(),
+  name:  z.string().min(1).max(200),
+  ...employeeMasterFields,
 });
 
 export const updateEmployeeSchema = z.object({
   email:      z.string().email().optional(),
   name:       z.string().min(1).max(200).optional(),
-  department: z.string().max(100).optional().nullable(),
-}).refine((d) => d.email !== undefined || d.name !== undefined || d.department !== undefined, {
-  message: 'At least one field must be provided to update',
-});
+  isVerified: z.boolean().optional(),
+  ...employeeMasterFields,
+}).refine(
+  (d) =>
+    d.email !== undefined ||
+    d.name !== undefined ||
+    d.isVerified !== undefined ||
+    Object.keys(employeeMasterFields).some((k) => d[k] !== undefined),
+  { message: 'At least one field must be provided to update' }
+);
+
+export const employeeImportRowSchema = z.record(z.unknown());
+export const importEmployeesSchema = z.array(employeeImportRowSchema).min(1).max(5000);
 
 // ── Manual ticket creation ───────────────────────────────────────────────────
 export const manualTicketCreateSchema = z.object({
-  subject:     z.string().min(1).max(500),
-  employeeId:  z.string().uuid(),
-  priority:    z.enum(PRIORITIES).optional().default('normal'),
-  description: z.string().min(1),
+  subject:       z.string().min(1).max(500),
+  employeeId:    z.string().uuid(),
+  priority:      z.enum(PRIORITIES).optional().default('normal'),
+  description:   z.string().min(1),
+  assigneeId:    z.string().uuid().nullable().optional(),
+  suppressEmail: z.boolean().optional().default(false),
 });
 

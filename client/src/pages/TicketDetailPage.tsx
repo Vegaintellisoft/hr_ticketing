@@ -1,10 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useParams, useNavigate } from 'react-router-dom'
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import api from '../lib/api'
 import { useAuth, usePermission } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { PERMISSIONS } from '../lib/permissions'
+import { formatStatusLabel } from '../lib/status'
+import { formatRoleLabel } from '../lib/roles'
 import {
   ArrowLeft,
   User,
@@ -15,7 +17,29 @@ import {
   AlertCircle,
   CheckCircle2,
   Tag,
+  Paperclip,
+  Download,
+  X,
+  RotateCcw,
+  Check,
+  MailX,
 } from 'lucide-react'
+
+interface PendingAttachment {
+  filename: string
+  contentType: string
+  sizeBytes: number
+  contentBytes: string
+}
+
+interface Attachment {
+  id: string
+  filename: string
+  contentType: string
+  sizeBytes: number
+  isInline: boolean
+  createdAt: string
+}
 
 interface Message {
   id: string
@@ -24,6 +48,7 @@ interface Message {
   authorName: string | null
   body: string
   createdAt: string
+  attachments?: Attachment[]
 }
 
 interface TicketEvent {
@@ -45,12 +70,14 @@ interface Ticket {
   assigneeName: string | null
   requesterName: string | null
   requesterEmail: string | null
+  suppressEmail?: boolean
   createdAt: string
   resolvedAt: string | null
   messages: Message[]
 }
 
 const STATUSES = ['open', 'pending', 'resolved', 'closed']
+const PRIORITIES = ['low', 'normal', 'high', 'urgent']
 
 export default function TicketDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -62,6 +89,7 @@ export default function TicketDetailPage() {
   const canReply       = usePermission(PERMISSIONS.TICKET_REPLY)
   const canNote        = usePermission(PERMISSIONS.NOTE_INTERNAL)
   const canStatus      = usePermission(PERMISSIONS.TICKET_STATUS)
+  const canPriority    = usePermission(PERMISSIONS.TICKET_PRIORITY) || canStatus
   const canResolve     = usePermission(PERMISSIONS.TICKET_RESOLVE)
   const canAssignSelf  = usePermission(PERMISSIONS.ASSIGN_SELF)
   const canAssignOther = usePermission(PERMISSIONS.ASSIGN_OTHER)
@@ -70,21 +98,136 @@ export default function TicketDetailPage() {
   const [replyBody, setReplyBody]   = useState('')
   const [isInternal, setIsInternal] = useState(false)
   const [replyError, setReplyError] = useState('')
+  const [downloadingId, setDownloadingId] = useState<string | null>(null)
+  const [selectedFiles, setSelectedFiles] = useState<PendingAttachment[]>([])
+  const [pendingStatus, setPendingStatus] = useState('')
+  const [pendingPriority, setPendingPriority] = useState('')
+  const [pendingAssigneeId, setPendingAssigneeId] = useState('')
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const formatFileSize = (bytes: number) => {
+    if (!bytes) return '0 B'
+    if (bytes < 1024) return `${bytes} B`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  }
+
+  const readFileAsBase64 = (file: File): Promise<PendingAttachment> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => {
+        const result = String(reader.result || '')
+        const base64 = result.includes(',') ? result.split(',')[1] : result
+        resolve({
+          filename: file.name,
+          contentType: file.type || 'application/octet-stream',
+          sizeBytes: file.size,
+          contentBytes: base64,
+        })
+      }
+      reader.onerror = () => reject(new Error(`Failed to read ${file.name}`))
+      reader.readAsDataURL(file)
+    })
+
+  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || [])
+    e.target.value = ''
+    if (!files.length) return
+
+    const maxBytes = 10 * 1024 * 1024 // 10 MB per file
+    const oversized = files.find((f) => f.size > maxBytes)
+    if (oversized) {
+      showToast(`"${oversized.name}" exceeds the 10 MB per-file limit`, 'error')
+      return
+    }
+    if (selectedFiles.length + files.length > 10) {
+      showToast('Maximum 10 attachments per reply', 'error')
+      return
+    }
+
+    try {
+      const loaded = await Promise.all(files.map(readFileAsBase64))
+      setSelectedFiles((prev) => [...prev, ...loaded])
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to read selected file', 'error')
+    }
+  }
+
+  const renderAttachments = (attachments?: Attachment[], variant: 'inbound' | 'outbound' | 'internal' = 'inbound') => {
+    if (!attachments?.length) return null
+    const borderCls =
+      variant === 'outbound'
+        ? 'border-indigo-200/70'
+        : variant === 'internal'
+        ? 'border-yellow-200'
+        : 'border-slate-100'
+    return (
+      <div className={`pt-3 mt-3 border-t ${borderCls} flex flex-wrap gap-2`}>
+        {attachments.map((att) => (
+          <button
+            key={att.id}
+            type="button"
+            disabled={downloadingId === att.id}
+            onClick={() => handleDownloadAttachment(att)}
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-200 text-xs text-slate-700 hover:text-indigo-700 transition-colors disabled:opacity-50"
+            title={`Download ${att.filename}`}
+          >
+            <Paperclip className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span className="font-medium truncate max-w-[200px]">{att.filename}</span>
+            <span className="text-[11px] text-slate-400">{formatFileSize(att.sizeBytes)}</span>
+            <Download className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+          </button>
+        ))}
+      </div>
+    )
+  }
+
+  const handleDownloadAttachment = async (att: Attachment) => {
+    if (!id) return
+    setDownloadingId(att.id)
+    try {
+      const res = await api.get(`/tickets/${id}/attachments/${att.id}`, { responseType: 'blob' })
+      const url = URL.createObjectURL(res.data)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = att.filename || 'attachment'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      showApiError(err, 'Failed to download attachment')
+    } finally {
+      setDownloadingId(null)
+    }
+  }
 
   const { data: ticket, isLoading, isError } = useQuery<Ticket>({
-    queryKey: ['ticket', id],
+    queryKey: ['ticket', user?.id, id],
     queryFn: () => api.get(`/tickets/${id}`).then((r) => r.data),
     retry: false,
   })
 
+  useEffect(() => {
+    if (ticket?.status) {
+      setPendingStatus(ticket.status)
+    }
+    if (ticket?.priority) {
+      setPendingPriority(ticket.priority)
+    }
+    if (ticket) {
+      setPendingAssigneeId(ticket.assigneeId ?? '')
+    }
+  }, [ticket?.status, ticket?.priority, ticket?.assigneeId, ticket])
+
   const { data: events } = useQuery<TicketEvent[]>({
-    queryKey: ['ticket-events', id],
+    queryKey: ['ticket-events', user?.id, id],
     queryFn: () => api.get(`/tickets/${id}/events`).then((r) => r.data.data ?? []),
     enabled: !!ticket && canViewEvents,
   })
 
   const { data: hrUsers } = useQuery({
-    queryKey: ['hr-users'],
+    queryKey: ['hr-users', user?.id],
     queryFn: () => api.get('/hr-users').then((r) => r.data.data ?? []),
     enabled: canAssignOther,
   })
@@ -92,47 +235,111 @@ export default function TicketDetailPage() {
   const statusMutation = useMutation({
     mutationFn: (newStatus: string) => api.patch(`/tickets/${id}`, { status: newStatus }),
     onMutate: async (newStatus) => {
-      await qc.cancelQueries({ queryKey: ['ticket', id] })
-      const prev = qc.getQueryData<Ticket>(['ticket', id])
-      if (prev) qc.setQueryData<Ticket>(['ticket', id], { ...prev, status: newStatus })
+      await qc.cancelQueries({ queryKey: ['ticket', user?.id, id] })
+      const prev = qc.getQueryData<Ticket>(['ticket', user?.id, id])
+      if (prev) qc.setQueryData<Ticket>(['ticket', user?.id, id], { ...prev, status: newStatus })
       return { prev }
     },
+    onSuccess: (_data, newStatus) => {
+      showToast(
+        newStatus === 'open' && ticket?.status === 'closed'
+          ? 'Ticket reopened'
+          : `Ticket status updated to ${formatStatusLabel(newStatus)}`,
+        'success'
+      )
+    },
     onError: (err, _v, ctx) => {
-      if (ctx?.prev) qc.setQueryData(['ticket', id], ctx.prev)
+      if (ctx?.prev) {
+        qc.setQueryData(['ticket', user?.id, id], ctx.prev)
+        setPendingStatus(ctx.prev.status)
+      }
       showApiError(err, 'Failed to update status')
     },
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: ['ticket', id] })
-      qc.invalidateQueries({ queryKey: ['ticket-events', id] })
+      qc.invalidateQueries({ queryKey: ['ticket', user?.id, id] })
+      qc.invalidateQueries({ queryKey: ['ticket-events', user?.id, id] })
+      qc.invalidateQueries({ queryKey: ['tickets'] })
+      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+    },
+  })
+
+  const priorityMutation = useMutation({
+    mutationFn: (newPriority: string) => api.patch(`/tickets/${id}`, { priority: newPriority }),
+    onMutate: async (newPriority) => {
+      await qc.cancelQueries({ queryKey: ['ticket', user?.id, id] })
+      const prev = qc.getQueryData<Ticket>(['ticket', user?.id, id])
+      if (prev) qc.setQueryData<Ticket>(['ticket', user?.id, id], { ...prev, priority: newPriority })
+      return { prev }
+    },
+    onSuccess: (_data, newPriority) => {
+      showToast(`Ticket priority updated to ${newPriority}`, 'success')
+    },
+    onError: (err, _v, ctx) => {
+      if (ctx?.prev) {
+        qc.setQueryData(['ticket', user?.id, id], ctx.prev)
+        setPendingPriority(ctx.prev.priority)
+      }
+      showApiError(err, 'Failed to update priority')
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['ticket', user?.id, id] })
+      qc.invalidateQueries({ queryKey: ['ticket-events', user?.id, id] })
+      qc.invalidateQueries({ queryKey: ['tickets'] })
+      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
     },
   })
 
   const assignMutation = useMutation({
     mutationFn: (assigneeId: string | null) => api.post(`/tickets/${id}/assign`, { assigneeId }),
     onMutate: async (assigneeId) => {
-      await qc.cancelQueries({ queryKey: ['ticket', id] })
-      const prev = qc.getQueryData<Ticket>(['ticket', id])
-      if (prev) qc.setQueryData<Ticket>(['ticket', id], { ...prev, assigneeId })
+      await qc.cancelQueries({ queryKey: ['ticket', user?.id, id] })
+      const prev = qc.getQueryData<Ticket>(['ticket', user?.id, id])
+      if (prev) qc.setQueryData<Ticket>(['ticket', user?.id, id], { ...prev, assigneeId })
       return { prev }
     },
+    onSuccess: (_data, assigneeId) => {
+      showToast(assigneeId ? 'Ticket assignee updated' : 'Ticket unassigned', 'success')
+    },
     onError: (err, _v, ctx) => {
-      if (ctx?.prev) qc.setQueryData(['ticket', id], ctx.prev)
+      if (ctx?.prev) {
+        qc.setQueryData(['ticket', user?.id, id], ctx.prev)
+        setPendingAssigneeId(ctx.prev.assigneeId ?? '')
+      }
       showApiError(err, 'Failed to assign ticket')
     },
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: ['ticket', id] })
-      qc.invalidateQueries({ queryKey: ['ticket-events', id] })
+      qc.invalidateQueries({ queryKey: ['ticket', user?.id, id] })
+      qc.invalidateQueries({ queryKey: ['ticket-events', user?.id, id] })
+      qc.invalidateQueries({ queryKey: ['tickets'] })
+      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
     },
   })
 
   const replyMutation = useMutation({
-    mutationFn: () => api.post(`/tickets/${id}/messages`, { body: replyBody, internal: isInternal }),
+    mutationFn: () =>
+      api.post(`/tickets/${id}/messages`, {
+        body: replyBody.trim() || 'Please see attached file(s).',
+        internal: isInternal,
+        attachments: selectedFiles.map(({ filename, contentType, contentBytes }) => ({
+          filename,
+          contentType,
+          contentBytes,
+        })),
+      }),
     onSuccess: () => {
       setReplyBody('')
+      setSelectedFiles([])
       setReplyError('')
-      showToast(isInternal ? 'Internal note added' : 'Reply sent to requester', 'success')
-      qc.invalidateQueries({ queryKey: ['ticket', id] })
-      qc.invalidateQueries({ queryKey: ['ticket-events', id] })
+      showToast(
+        isInternal
+          ? 'Internal note added'
+          : ticket?.suppressEmail
+          ? 'Reply logged (no email sent)'
+          : 'Reply sent to requester',
+        'success'
+      )
+      qc.invalidateQueries({ queryKey: ['ticket', user?.id, id] })
+      qc.invalidateQueries({ queryKey: ['ticket-events', user?.id, id] })
     },
     onError: (e: any) => {
       setReplyError(e?.response?.data?.error || 'Failed to send reply')
@@ -184,13 +391,19 @@ export default function TicketDetailPage() {
             <ArrowLeft className="w-5 h-5" />
           </button>
           <div>
-            <div className="flex items-center gap-2 mb-1">
+            <div className="flex flex-wrap items-center gap-2 mb-1">
               <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200">
                 {ticket.publicRef}
               </span>
               <span className="text-xs font-medium text-slate-500">
                 Opened {new Date(ticket.createdAt).toLocaleDateString()}
               </span>
+              {ticket.suppressEmail && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                  <MailX className="w-3 h-3 text-amber-600" />
+                  Test Mode • No Emails
+                </span>
+              )}
               {ticket.resolvedAt && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
                   <CheckCircle2 className="w-3 h-3 text-emerald-600" />
@@ -237,6 +450,7 @@ export default function TicketDetailPage() {
                     <div className="text-sm text-yellow-950 whitespace-pre-wrap leading-relaxed">
                       {msg.body}
                     </div>
+                    {renderAttachments(msg.attachments, 'internal')}
                   </div>
                 )
               }
@@ -267,6 +481,7 @@ export default function TicketDetailPage() {
                     <div className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">
                       {msg.body}
                     </div>
+                    {renderAttachments(msg.attachments, 'outbound')}
                   </div>
                 )
               }
@@ -297,6 +512,7 @@ export default function TicketDetailPage() {
                   <div className="text-sm text-slate-700 whitespace-pre-wrap leading-relaxed">
                     {msg.body}
                   </div>
+                  {renderAttachments(msg.attachments, 'inbound')}
                 </div>
               )
             })}
@@ -309,8 +525,12 @@ export default function TicketDetailPage() {
                 <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
                   {isInternal ? 'New Internal Note' : 'Reply to Requester'}
                 </span>
-                <span className="text-xs text-slate-400">
-                  {isInternal ? 'Visible only to HR agents' : 'Will be emailed to ' + (ticket.requesterEmail || 'requester')}
+                <span className={`text-xs ${!isInternal && ticket.suppressEmail ? 'text-amber-600 font-medium' : 'text-slate-400'}`}>
+                  {isInternal
+                    ? 'Visible only to HR agents'
+                    : ticket.suppressEmail
+                    ? 'Test mode: no email will be sent'
+                    : 'Will be emailed to ' + (ticket.requesterEmail || 'requester')}
                 </span>
               </div>
 
@@ -330,6 +550,29 @@ export default function TicketDetailPage() {
                 }`}
               />
 
+              {!!selectedFiles.length && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {selectedFiles.map((file, idx) => (
+                    <div
+                      key={`${file.filename}-${idx}`}
+                      className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-xs text-indigo-800"
+                    >
+                      <Paperclip className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                      <span className="font-medium truncate max-w-[180px]">{file.filename}</span>
+                      <span className="text-[11px] text-indigo-500">{formatFileSize(file.sizeBytes)}</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedFiles((prev) => prev.filter((_, i) => i !== idx))}
+                        className="text-indigo-400 hover:text-rose-600 transition-colors"
+                        title="Remove attachment"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {replyError && (
                 <p className="text-xs text-red-600 flex items-center gap-1">
                   <AlertCircle className="w-3.5 h-3.5" />
@@ -337,22 +580,40 @@ export default function TicketDetailPage() {
                 </p>
               )}
 
-              <div className="flex items-center justify-between pt-2">
-                {canNote && (
-                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={isInternal}
-                      onChange={(e) => setIsInternal(e.target.checked)}
-                      className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 transition-colors"
-                    />
-                    <span className="text-xs font-medium text-slate-700">Internal note</span>
-                  </label>
-                )}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <div className="flex items-center gap-4">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    onChange={handleFilePick}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 hover:border-slate-400 transition-colors"
+                  >
+                    <Paperclip className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Attach file</span>
+                  </button>
+
+                  {canNote && (
+                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={isInternal}
+                        onChange={(e) => setIsInternal(e.target.checked)}
+                        className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 transition-colors"
+                      />
+                      <span className="text-xs font-medium text-slate-700">Internal note</span>
+                    </label>
+                  )}
+                </div>
 
                 <button
                   type="button"
-                  disabled={!replyBody.trim() || replyMutation.isPending}
+                  disabled={(!replyBody.trim() && selectedFiles.length === 0) || replyMutation.isPending}
                   onClick={() => replyMutation.mutate()}
                   className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg shadow-sm transition-all focus:outline-none focus:ring-2 disabled:opacity-50 disabled:cursor-not-allowed ${
                     isInternal
@@ -366,6 +627,8 @@ export default function TicketDetailPage() {
                       ? 'Submitting…'
                       : isInternal
                       ? 'Add Private Note'
+                      : ticket.suppressEmail
+                      ? 'Log Reply (No Email)'
                       : 'Send Email Reply'}
                   </span>
                 </button>
@@ -383,53 +646,104 @@ export default function TicketDetailPage() {
               <span>Properties</span>
             </h4>
 
-            {/* Status Dropdown */}
+            {/* Status Dropdown + Explicit Update / Close / Reopen Buttons */}
             {(canStatus || canResolve) && (
-              <div className="space-y-1.5">
+              <div className="space-y-2.5">
                 <label className="block text-xs font-medium text-slate-600">Status</label>
-                <select
-                  value={ticket.status}
-                  onChange={(e) => statusMutation.mutate(e.target.value)}
-                  disabled={statusMutation.isPending}
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-none capitalize transition-colors text-slate-800"
-                >
-                  {STATUSES.filter((s) => s !== 'resolved' || canResolve).map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {/* Assignee Control */}
-            {(canAssignSelf || canAssignOther) && (
-              <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-slate-600">Assignee</label>
-                {canAssignOther ? (
+                <div className="flex items-center gap-2">
                   <select
-                    value={ticket.assigneeId ?? ''}
-                    onChange={(e) => assignMutation.mutate(e.target.value || null)}
-                    disabled={assignMutation.isPending}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-none transition-colors text-slate-800"
+                    value={pendingStatus || ticket.status}
+                    onChange={(e) => setPendingStatus(e.target.value)}
+                    disabled={statusMutation.isPending}
+                    className="flex-1 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-none capitalize transition-colors text-slate-800"
                   >
-                    <option value="">Unassigned</option>
-                    {(hrUsers ?? []).map((u: any) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name}
+                    {STATUSES.filter((s) => s !== 'resolved' || canResolve).map((s) => (
+                      <option key={s} value={s}>
+                        {formatStatusLabel(s)}
                       </option>
                     ))}
                   </select>
-                ) : (
                   <button
-                    onClick={() => assignMutation.mutate(user!.id)}
-                    disabled={ticket.assigneeId === user?.id || assignMutation.isPending}
-                    className="w-full flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 shadow-sm transition-colors disabled:opacity-60"
+                    type="button"
+                    disabled={!pendingStatus || pendingStatus === ticket.status || statusMutation.isPending}
+                    onClick={() => statusMutation.mutate(pendingStatus)}
+                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm disabled:opacity-40 disabled:cursor-not-allowed transition-colors shrink-0"
                   >
-                    <User className="w-3.5 h-3.5 text-slate-400" />
-                    <span>{isAssignedToMe ? '✓ Assigned to you' : 'Claim (Assign to me)'}</span>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{statusMutation.isPending ? 'Saving…' : 'Update'}</span>
                   </button>
+                </div>
+
+                {/* Reopen Action Button when closed or resolved */}
+                {canStatus && (ticket.status === 'closed' || ticket.status === 'resolved') && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      disabled={statusMutation.isPending}
+                      onClick={() => {
+                        setPendingStatus('open')
+                        statusMutation.mutate('open')
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reopen Ticket</span>
+                    </button>
+                  </div>
                 )}
+              </div>
+            )}
+
+            {/* Assignee Control (Admin assigns to others; non-admins view read-only) */}
+            {canAssignOther ? (
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-slate-600">Assignee</label>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={pendingAssigneeId}
+                    onChange={(e) => setPendingAssigneeId(e.target.value)}
+                    disabled={assignMutation.isPending}
+                    className="flex-1 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-none transition-colors text-slate-800"
+                  >
+                    <option value="">Unassigned</option>
+                    {(hrUsers ?? [])
+                      .filter((u: any) => u.isActive !== false || u.id === ticket.assigneeId)
+                      .map((u: any) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name}
+                          {u.roles?.[0] ? ` (${formatRoleLabel(u.roles[0])})` : ''}
+                        </option>
+                      ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={pendingAssigneeId === (ticket.assigneeId ?? '') || assignMutation.isPending}
+                    onClick={() => assignMutation.mutate(pendingAssigneeId || null)}
+                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm disabled:opacity-40 disabled:cursor-not-allowed transition-colors shrink-0"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{assignMutation.isPending ? 'Saving…' : 'Update'}</span>
+                  </button>
+                </div>
+              </div>
+            ) : canAssignSelf ? (
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-slate-600">Assignee</label>
+                <button
+                  onClick={() => assignMutation.mutate(user!.id)}
+                  disabled={ticket.assigneeId === user?.id || assignMutation.isPending}
+                  className="w-full flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 shadow-sm transition-colors disabled:opacity-60"
+                >
+                  <User className="w-3.5 h-3.5 text-slate-400" />
+                  <span>{isAssignedToMe ? '✓ Assigned to you' : 'Claim (Assign to me)'}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="pt-3 border-t border-slate-100 text-xs">
+                <span className="text-slate-400 block font-medium">Assignee</span>
+                <span className="text-slate-800 font-semibold block">
+                  {ticket.assigneeName || 'Unassigned'}
+                </span>
               </div>
             )}
 
@@ -444,13 +758,42 @@ export default function TicketDetailPage() {
               </div>
             </div>
 
-            {/* Priority Indicator */}
-            <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-              <span className="text-slate-500 font-medium">Priority</span>
-              <span className="capitalize font-semibold text-slate-800 px-2 py-0.5 rounded bg-slate-100">
-                {ticket.priority}
-              </span>
-            </div>
+            {/* Priority Control */}
+            {canPriority ? (
+              <div className="pt-3 border-t border-slate-100 space-y-1.5">
+                <label className="block text-xs font-medium text-slate-600">Priority</label>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={pendingPriority || ticket.priority}
+                    onChange={(e) => setPendingPriority(e.target.value)}
+                    disabled={priorityMutation.isPending}
+                    className="flex-1 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-none capitalize transition-colors text-slate-800"
+                  >
+                    {PRIORITIES.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!pendingPriority || pendingPriority === ticket.priority || priorityMutation.isPending}
+                    onClick={() => priorityMutation.mutate(pendingPriority)}
+                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm disabled:opacity-40 disabled:cursor-not-allowed transition-colors shrink-0"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{priorityMutation.isPending ? 'Saving…' : 'Update'}</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+                <span className="text-slate-500 font-medium">Priority</span>
+                <span className="capitalize font-semibold text-slate-800 px-2 py-0.5 rounded bg-slate-100">
+                  {ticket.priority}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Card 2: Audit Timeline */}

@@ -1,7 +1,39 @@
+# Dependencies
 node_modules/
+
+# Build outputs & caches
 dist/
+dist-ssr/
 build/
+.vite/
+coverage/
+
+# Environment & secrets
 .env
+.env.*
+!.env.example
 *.local
+
+# Outlook Graph OAuth cache & inbox sync state
+.msal-token-cache.json
+.inbox-sync-state.json
+
+# Logs & process managers
+logs/
+*.log
+npm-debug.log*
+.pm2/
+
+# Database dumps & deployment archives
+*.dump
+*.sql.gz
+*.tar.gz
+*.zip
+*.bak
+
+# OS & Editor files
 .DS_Store
 Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/

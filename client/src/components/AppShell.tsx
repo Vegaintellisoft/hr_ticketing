@@ -1,7 +1,8 @@
 import { useAuth, usePermission } from '../context/AuthContext'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { PERMISSIONS } from '../lib/permissions'
-import { Ticket, Users, LogOut, ShieldCheck, Sparkles, IdCard } from 'lucide-react'
+import { formatRoleLabel } from '../lib/roles'
+import { Ticket, Users, LogOut, ShieldCheck, Sparkles, IdCard, LayoutDashboard } from 'lucide-react'
 
 export default function AppShell() {
   const { user, logout } = useAuth()
@@ -33,6 +34,20 @@ export default function AppShell() {
           <div className="px-3 pb-2 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
             Workspace
           </div>
+
+          <NavLink
+            to="/dashboard"
+            className={({ isActive }) =>
+              `flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-all ${
+                isActive
+                  ? 'bg-slate-800 text-white font-semibold shadow-sm border border-slate-700/60'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+              }`
+            }
+          >
+            <LayoutDashboard className="w-4 h-4 text-violet-400" />
+            <span>Dashboard</span>
+          </NavLink>
 
           <NavLink
             to="/tickets"
@@ -85,8 +100,8 @@ export default function AppShell() {
             <ShieldCheck className="w-4 h-4 text-indigo-400 shrink-0" />
             <div className="flex-1 min-w-0">
               <p className="text-xs font-semibold text-slate-200 truncate">{user?.name}</p>
-              <p className="text-[11px] text-slate-400 capitalize truncate">
-                {user?.roles?.join(', ') || 'Staff'}
+              <p className="text-[11px] text-slate-400 truncate">
+                {user?.roles?.length ? user.roles.map(formatRoleLabel).join(', ') : 'Staff'}
               </p>
             </div>
           </div>

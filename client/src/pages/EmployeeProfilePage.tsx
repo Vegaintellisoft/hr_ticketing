@@ -1,6 +1,11 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import api from '../lib/api'
+import { usePermission } from '../context/AuthContext'
+import { PERMISSIONS } from '../lib/permissions'
+import { formatStatusLabel } from '../lib/status'
+import NewTicketModal from '../components/NewTicketModal'
 import {
   ArrowLeft,
   IdCard,
@@ -9,6 +14,14 @@ import {
   Inbox,
   AlertCircle,
   ExternalLink,
+  Phone,
+  Calendar,
+  Briefcase,
+  UserCheck,
+  ShieldCheck,
+  ShieldAlert,
+  Hash,
+  Plus,
 } from 'lucide-react'
 
 interface EmployeeTicket {
@@ -26,6 +39,17 @@ interface EmployeeDetail {
   name: string | null
   email: string
   department: string | null
+  companyMailId: string | null
+  personalMailId: string | null
+  clientCompany: string | null
+  responsibleHrVp: string | null
+  responsibleHrVpMail: string | null
+  dateOfJoining: string | null
+  phoneNumber: string | null
+  employeeId: string | null
+  rmName: string | null
+  rmMail: string | null
+  isVerified: boolean
   createdAt: string
   tickets: EmployeeTicket[]
 }
@@ -47,6 +71,12 @@ const priorityStyles: Record<string, string> = {
 export default function EmployeeProfilePage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const [isNewModalOpen, setIsNewModalOpen] = useState(false)
+
+  const canCreateTicket =
+    usePermission(PERMISSIONS.TICKET_CREATE) ||
+    usePermission(PERMISSIONS.TICKET_REPLY) ||
+    usePermission(PERMISSIONS.USER_MANAGE)
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ['employee', id],
@@ -97,15 +127,28 @@ export default function EmployeeProfilePage() {
       </button>
 
       {/* Employee Header Card */}
-      <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
-        <div className="flex items-start gap-4">
+      <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-start gap-4">
           <div className="w-14 h-14 rounded-2xl bg-indigo-100 flex items-center justify-center shrink-0">
             <IdCard className="w-7 h-7 text-indigo-600" />
           </div>
           <div className="flex-1 min-w-0">
-            <h2 className="text-xl font-bold text-slate-900 truncate">
-              {data.name ?? <span className="text-slate-400 italic">No name provided</span>}
-            </h2>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-xl font-bold text-slate-900 truncate">
+                {data.name ?? <span className="text-slate-400 italic">No name provided</span>}
+              </h2>
+              {data.isVerified ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Verified
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  Unknown Sender
+                </span>
+              )}
+            </div>
             <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-sm text-slate-500">
               <span className="flex items-center gap-1.5">
                 <Mail className="w-3.5 h-3.5 text-slate-400" />
@@ -119,10 +162,127 @@ export default function EmployeeProfilePage() {
               )}
             </div>
           </div>
-          <div className="shrink-0 text-right">
+          <div className="shrink-0 flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700">
               {tickets.length} ticket{tickets.length !== 1 ? 's' : ''}
             </span>
+            {canCreateTicket && (
+              <button
+                type="button"
+                onClick={() => setIsNewModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Ticket</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Master HR Details Grid */}
+        <div className="pt-5 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="p-3.5 rounded-lg bg-slate-50/70 border border-slate-100">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400 mb-1">
+              <Hash className="w-3.5 h-3.5" />
+              Employee ID
+            </div>
+            <div className="text-sm font-semibold text-slate-800 font-mono">
+              {data.employeeId ?? <span className="text-slate-400 font-sans font-normal">—</span>}
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-lg bg-slate-50/70 border border-slate-100">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400 mb-1">
+              <Briefcase className="w-3.5 h-3.5" />
+              Client Company
+            </div>
+            <div className="text-sm font-semibold text-slate-800">
+              {data.clientCompany ?? <span className="text-slate-400 font-normal">—</span>}
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-lg bg-slate-50/70 border border-slate-100">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400 mb-1">
+              <Phone className="w-3.5 h-3.5" />
+              Phone Number
+            </div>
+            <div className="text-sm font-semibold text-slate-800">
+              {data.phoneNumber ?? <span className="text-slate-400 font-normal">—</span>}
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-lg bg-slate-50/70 border border-slate-100">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400 mb-1">
+              <Mail className="w-3.5 h-3.5" />
+              Company Mail ID
+            </div>
+            <div className="text-sm font-medium text-slate-800 truncate">
+              {data.companyMailId ?? <span className="text-slate-400 font-normal">—</span>}
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-lg bg-slate-50/70 border border-slate-100">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400 mb-1">
+              <Mail className="w-3.5 h-3.5" />
+              Personal Mail ID
+            </div>
+            <div className="text-sm font-medium text-slate-800 truncate">
+              {data.personalMailId ?? <span className="text-slate-400 font-normal">—</span>}
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-lg bg-slate-50/70 border border-slate-100">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400 mb-1">
+              <Calendar className="w-3.5 h-3.5" />
+              Date of Joining
+            </div>
+            <div className="text-sm font-semibold text-slate-800">
+              {data.dateOfJoining
+                ? new Date(`${data.dateOfJoining}T00:00:00`).toLocaleDateString([], {
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric',
+                  })
+                : <span className="text-slate-400 font-normal">—</span>}
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-lg bg-slate-50/70 border border-slate-100">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400 mb-1">
+              <UserCheck className="w-3.5 h-3.5" />
+              Reporting Manager (RM)
+            </div>
+            <div className="text-sm font-semibold text-slate-800">
+              {data.rmName ?? <span className="text-slate-400 font-normal">—</span>}
+            </div>
+            {data.rmMail && <div className="text-xs text-slate-500 truncate mt-0.5">{data.rmMail}</div>}
+          </div>
+
+          <div className="p-3.5 rounded-lg bg-slate-50/70 border border-slate-100">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400 mb-1">
+              <UserCheck className="w-3.5 h-3.5" />
+              Responsible HR BP
+            </div>
+            <div className="text-sm font-semibold text-slate-800">
+              {data.responsibleHrVp ?? <span className="text-slate-400 font-normal">—</span>}
+            </div>
+            {data.responsibleHrVpMail && (
+              <div className="text-xs text-slate-500 truncate mt-0.5">{data.responsibleHrVpMail}</div>
+            )}
+          </div>
+
+          <div className="p-3.5 rounded-lg bg-slate-50/70 border border-slate-100">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400 mb-1">
+              <Calendar className="w-3.5 h-3.5" />
+              First Seen
+            </div>
+            <div className="text-sm font-medium text-slate-800">
+              {new Date(data.createdAt).toLocaleDateString([], {
+                month: 'short',
+                day: 'numeric',
+                year: 'numeric',
+              })}
+            </div>
           </div>
         </div>
       </div>
@@ -171,7 +331,7 @@ export default function EmployeeProfilePage() {
                           }`}
                         >
                           <span className="w-1.5 h-1.5 rounded-full bg-current opacity-70" />
-                          {t.status.charAt(0).toUpperCase() + t.status.slice(1)}
+                          {formatStatusLabel(t.status)}
                         </span>
                       </td>
                       <td className="px-6 py-4 text-sm whitespace-nowrap">
@@ -215,6 +375,12 @@ export default function EmployeeProfilePage() {
           )}
         </div>
       </div>
+
+      <NewTicketModal
+        isOpen={isNewModalOpen}
+        onClose={() => setIsNewModalOpen(false)}
+        defaultEmployeeId={id}
+      />
     </div>
   )
 }

@@ -7,6 +7,10 @@ import {
   markOutboxSent,
   markOutboxFailure,
 } from '../src/features/outbox/outbox.queries.js';
+import {
+  updateMessageExternalId,
+  findAttachmentsWithContentByMessageId,
+} from '../src/features/tickets/tickets.queries.js';
 
 const POLL_INTERVAL_MS = 5000;
 let running = false;
@@ -23,7 +27,13 @@ export async function processOutboxBatch(sender = sendEmail) {
 
     for (const row of rows) {
       try {
-        await sender(row.payload);
+        const attachments = row.payload?.messageDbId
+          ? await findAttachmentsWithContentByMessageId(client, row.payload.messageDbId)
+          : [];
+        const res = await sender({ ...row.payload, attachments });
+        if (res?.providerMessageId && row.payload?.messageDbId) {
+          await updateMessageExternalId(client, row.payload.messageDbId, res.providerMessageId);
+        }
         await markOutboxSent(client, row.id);
         sent++;
       } catch (err) {

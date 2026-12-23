@@ -14,8 +14,8 @@ const request = supertest(app);
 
 const TEST_EMAILS = [
   'login-admin@hr.test',
-  'login-agent@hr.test',
-  'login-viewer@hr.test',
+  'login-hr@hr.test',
+  'login-finance@hr.test',
   'login-deactivated@hr.test',
 ];
 
@@ -23,10 +23,10 @@ let adminUser, agentUser;
 
 beforeAll(async () => {
   adminUser  = await seedTestUser({ email: TEST_EMAILS[0], name: 'Login Admin',  role: 'admin',  password: 'AdminLogin1!' });
-  agentUser  = await seedTestUser({ email: TEST_EMAILS[1], name: 'Login Agent',  role: 'agent',  password: 'AgentLogin1!' });
-  // viewer + deactivated seeded inline in tests that need them
-  await seedTestUser({ email: TEST_EMAILS[2], name: 'Login Viewer',      role: 'viewer', password: 'ViewerLogin1!' });
-  await seedTestUser({ email: TEST_EMAILS[3], name: 'Login Deactivated', role: 'agent',  password: 'DeactLogin1!' });
+  agentUser  = await seedTestUser({ email: TEST_EMAILS[1], name: 'Login HR',     role: 'hr',     password: 'AgentLogin1!' });
+  // finance + deactivated seeded inline in tests that need them
+  await seedTestUser({ email: TEST_EMAILS[2], name: 'Login Finance',     role: 'finance', password: 'FinanceLogin1!' });
+  await seedTestUser({ email: TEST_EMAILS[3], name: 'Login Deactivated', role: 'hr',      password: 'DeactLogin1!' });
   // Pre-deactivate the last test user
   await query('UPDATE hr_users SET is_active = false WHERE email = $1', [TEST_EMAILS[3]]);
 });

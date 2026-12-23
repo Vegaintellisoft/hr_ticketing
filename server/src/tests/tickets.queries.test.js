@@ -15,14 +15,16 @@ describe('buildListQuery (Task 17 unit test)', () => {
 
   it('admin query has no assignee scope filter', () => {
     const { sql, params } = buildListQuery(adminActor, {});
-    expect(sql).not.toContain('t.assignee_id = $1 OR t.assignee_id IS NULL');
+    expect(sql).not.toContain('t.assignee_id = $1');
     expect(params).toEqual([25, 0]);
   });
 
-  it('agent query filters to assignee_id = $1 OR assignee_id IS NULL', () => {
+  it('agent query filters strictly to assignee_id = $1 (hides unassigned)', () => {
     const { sql, params, countSql, countParams } = buildListQuery(agentActor, {});
-    expect(sql).toContain('(t.assignee_id = $1 OR t.assignee_id IS NULL)');
-    expect(countSql).toContain('(t.assignee_id = $1 OR t.assignee_id IS NULL)');
+    expect(sql).toContain('t.assignee_id = $1');
+    expect(sql).not.toContain('t.assignee_id IS NULL');
+    expect(countSql).toContain('t.assignee_id = $1');
+    expect(countSql).not.toContain('t.assignee_id IS NULL');
     expect(params).toEqual(['agent-1', 25, 0]);
     expect(countParams).toEqual(['agent-1']);
   });

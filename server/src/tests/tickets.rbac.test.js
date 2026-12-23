@@ -8,12 +8,12 @@ const request = supertest(app);
 
 const TEST_EMAILS = [
   'ticket-admin@hr.test',
-  'ticket-agent1@hr.test',
-  'ticket-agent2@hr.test',
-  'ticket-viewer@hr.test',
+  'ticket-hr@hr.test',
+  'ticket-finance@hr.test',
+  'ticket-biz@hr.test',
 ];
 
-let adminUser, agent1, agent2, viewerUser;
+let adminUser, agent1, agent2, bizUser;
 let testTicketId;
 
 async function loginAs(user) {
@@ -40,10 +40,10 @@ async function createTestTicket(assigneeId = null) {
 }
 
 beforeAll(async () => {
-  adminUser  = await seedTestUser({ email: TEST_EMAILS[0], name: 'Ticket Admin',  role: 'admin' });
-  agent1     = await seedTestUser({ email: TEST_EMAILS[1], name: 'Ticket Agent1', role: 'agent' });
-  agent2     = await seedTestUser({ email: TEST_EMAILS[2], name: 'Ticket Agent2', role: 'agent' });
-  viewerUser = await seedTestUser({ email: TEST_EMAILS[3], name: 'Ticket Viewer', role: 'viewer' });
+  adminUser = await seedTestUser({ email: TEST_EMAILS[0], name: 'Ticket Admin',   role: 'admin' });
+  agent1    = await seedTestUser({ email: TEST_EMAILS[1], name: 'Ticket HR',      role: 'hr' });
+  agent2    = await seedTestUser({ email: TEST_EMAILS[2], name: 'Ticket Finance', role: 'finance' });
+  bizUser   = await seedTestUser({ email: TEST_EMAILS[3], name: 'Ticket BizMgr',  role: 'business_management' });
 });
 
 afterAll(async () => {
@@ -67,13 +67,16 @@ describe('Ticket RBAC (Tasks 18–24)', () => {
     expect(res.status).toBe(400);
   });
 
-  it('agent list is scoped (only own + unassigned)', async () => {
+  it('agent list is scoped (only own assigned; hides unassigned and other agents)', async () => {
     testTicketId = await createTestTicket(agent2.id);
+    const unassignedId = await createTestTicket(null);
     const token = await loginAs(agent1);
     const res = await request.get('/tickets').set('Authorization', `Bearer ${token}`);
     expect(res.status).toBe(200);
     const ids = res.body.data.map((t) => t.id);
     expect(ids).not.toContain(testTicketId);
+    expect(ids).not.toContain(unassignedId);
+    await withTransaction(async (c) => c.query('DELETE FROM tickets WHERE id = $1', [unassignedId]));
   });
 
   it('agent cannot detail another agent\'s ticket → 404', async () => {
@@ -82,13 +85,13 @@ describe('Ticket RBAC (Tasks 18–24)', () => {
     expect(res.status).toBe(404);
   });
 
-  it('agent assign self on someone else\'s ticket → 404', async () => {
+  it('non-admin cannot assign self on someone else\'s ticket → 403', async () => {
     const token = await loginAs(agent1);
     const res = await request
       .post(`/tickets/${testTicketId}/assign`)
       .set('Authorization', `Bearer ${token}`)
       .send({ assigneeId: agent1.id });
-    expect(res.status).toBe(404);
+    expect(res.status).toBe(403);
   });
 
   it('agent resolve other\'s ticket → 404', async () => {
@@ -129,22 +132,22 @@ describe('Ticket RBAC (Tasks 18–24)', () => {
     expect(res.body.resolvedAt).toBeTruthy();
   });
 
-  it('viewer cannot resolve → 403', async () => {
-    const token = await loginAs(viewerUser);
+  it('unassigned department user cannot resolve another user\'s ticket → 404', async () => {
+    const token = await loginAs(bizUser);
     const res = await request
       .patch(`/tickets/${testTicketId}`)
       .set('Authorization', `Bearer ${token}`)
       .send({ status: 'resolved' });
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
   });
 
-  it('viewer cannot reply → 403', async () => {
-    const token = await loginAs(viewerUser);
+  it('unassigned department user cannot reply to another user\'s ticket → 404', async () => {
+    const token = await loginAs(bizUser);
     const res = await request
       .post(`/tickets/${testTicketId}/messages`)
       .set('Authorization', `Bearer ${token}`)
       .send({ body: 'hello' });
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
   });
 
   it('admin can assign to anyone → 200', async () => {
@@ -189,18 +192,18 @@ describe('Ticket sub-resource scope (Task 3)', () => {
     }
   });
 
-  // GET /tickets/:id — unassigned is visible to agents
-  it('agent can GET unassigned ticket → 200', async () => {
+  // GET /tickets/:id — unassigned is hidden from agents → 404
+  it('agent cannot GET unassigned ticket → 404', async () => {
     const token = await loginAs(agent1);
     const res = await request.get(`/tickets/${unassignedTicketId}`).set('Authorization', `Bearer ${token}`);
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(404);
   });
 
-  // GET /tickets/:id/events — unassigned is visible to agents (same scope as detail)
-  it('agent can GET events on unassigned ticket → 200', async () => {
+  // GET /tickets/:id/events — unassigned is hidden from agents → 404
+  it('agent cannot GET events on unassigned ticket → 404', async () => {
     const token = await loginAs(agent1);
     const res = await request.get(`/tickets/${unassignedTicketId}/events`).set('Authorization', `Bearer ${token}`);
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(404);
   });
 
   // GET /tickets/:id/events — agent on another agent's ticket → 404
@@ -261,14 +264,14 @@ describe('Ticket sub-resource scope (Task 3)', () => {
     expect(res.status).toBe(200);
   });
 
-  // POST /tickets/:id/assign — agent assigning to self from unassigned → 200
-  it('agent can self-assign unassigned ticket → 200', async () => {
+  // POST /tickets/:id/assign — non-admin cannot assign (only admin assigns tasks) → 403
+  it('non-admin cannot self-assign hidden unassigned ticket → 403', async () => {
     const token = await loginAs(agent1);
     const res = await request
       .post(`/tickets/${unassignedTicketId}/assign`)
       .set('Authorization', `Bearer ${token}`)
       .send({ assigneeId: agent1.id });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(403);
   });
 
   // No token → 401 on all sub-resources

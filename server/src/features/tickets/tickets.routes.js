@@ -11,6 +11,7 @@ import {
 import {
   listTickets,
   getTicket,
+  getTicketAttachment,
   assignTicket,
   changeTicketStatus,
   postReply,
@@ -54,6 +55,22 @@ router.get('/:id', requirePermission(PERMISSIONS.TICKET_READ_OWN), async (req, r
   try {
     const ticket = await getTicket(req.user, req.params.id);
     res.json(ticket);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /tickets/:id/attachments/:attachmentId (download attachment)
+router.get('/:id/attachments/:attachmentId', requirePermission(PERMISSIONS.TICKET_READ_OWN), async (req, res, next) => {
+  try {
+    const att = await getTicketAttachment(req.user, req.params.id, req.params.attachmentId);
+    const safeName = String(att.filename || 'attachment').replace(/["\r\n\\/]/g, '_');
+    const encodedName = encodeURIComponent(att.filename || 'attachment');
+    res.setHeader('Content-Type', att.contentType || 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"; filename*=UTF-8''${encodedName}`);
+    res.setHeader('Content-Length', String(att.content.length));
+    res.send(att.content);
   } catch (err) {
     next(err);
   }

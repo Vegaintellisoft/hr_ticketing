@@ -4,7 +4,7 @@ import { query, withTransaction } from '../db.js';
 /**
  * Create a test HR user and assign them a role.
  * Returns the user record (without password).
- * @param {{ email: string, name: string, role: 'admin'|'agent'|'viewer', password?: string }} opts
+ * @param {{ email: string, name: string, role: 'admin'|'hr'|'finance'|'business_management', password?: string }} opts
  */
 export async function seedTestUser({ email, name, role, password = 'Test1234!' }) {
   return withTransaction(async (client) => {

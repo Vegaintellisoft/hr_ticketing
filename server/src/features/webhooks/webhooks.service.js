@@ -8,6 +8,7 @@ import {
   nextTicketPublicRef,
   insertTicket,
   insertMessage,
+  insertAttachment,
   insertTicketEvent,
   touchTicketLastMessage,
 } from './webhooks.queries.js';
@@ -75,7 +76,7 @@ export async function handleInboundEmail(rawPayload) {
       created = true;
     }
 
-    // 4. Insert inbound message
+    // 4. Insert inbound message + attachments
     const bodyText = email.text || '(empty body)';
     const message = await insertMessage(client, {
       ticketId:   ticket.id,
@@ -88,6 +89,29 @@ export async function handleInboundEmail(rawPayload) {
       references: email.references.length ? email.references : null,
     });
 
+    const savedAttachments = [];
+    for (const rawAtt of rawPayload?.attachments || []) {
+      const content = Buffer.isBuffer(rawAtt?.content)
+        ? rawAtt.content
+        : typeof rawAtt?.content === 'string'
+        ? Buffer.from(rawAtt.content, 'base64')
+        : typeof rawAtt?.contentBytes === 'string'
+        ? Buffer.from(rawAtt.contentBytes, 'base64')
+        : null;
+      if (!content) continue;
+
+      const att = await insertAttachment(client, {
+        ticketId:    ticket.id,
+        messageId:   message.id,
+        filename:    String(rawAtt.filename || rawAtt.name || 'attachment').slice(0, 255),
+        contentType: String(rawAtt.contentType || 'application/octet-stream'),
+        sizeBytes:   rawAtt.sizeBytes ?? rawAtt.size ?? content.length,
+        isInline:    Boolean(rawAtt.isInline),
+        content,
+      });
+      savedAttachments.push(att);
+    }
+
     // 5. Update last_message_at + audit event
     await touchTicketLastMessage(client, ticket.id);
     await insertTicketEvent(client, {
@@ -95,9 +119,9 @@ export async function handleInboundEmail(rawPayload) {
       actorId:   null,
       actorType: 'system',
       eventType: created ? 'created' : 'inbound_reply',
-      payload:   { from: email.from, messageId: email.messageId },
+      payload:   { from: email.from, messageId: email.messageId, attachmentsCount: savedAttachments.length },
     });
 
-    return { ok: true, created, ticket, message };
+    return { ok: true, created, ticket, message, attachments: savedAttachments };
   });
 }

@@ -5,6 +5,7 @@ import api from '../lib/api'
 import { usePermission, useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { PERMISSIONS } from '../lib/permissions'
+import { ROLES, formatRoleLabel } from '../lib/roles'
 import { UserPlus, Users, CheckCircle2, XCircle, Shield, AlertCircle, RefreshCw } from 'lucide-react'
 
 interface HrUser {
@@ -16,8 +17,6 @@ interface HrUser {
   createdAt: string
 }
 
-const ROLES = ['admin', 'agent', 'viewer'] as const
-
 export default function AdminUsersPage() {
   const { user: currentUser } = useAuth()
   const canManageUsers = usePermission(PERMISSIONS.USER_MANAGE)
@@ -27,7 +26,7 @@ export default function AdminUsersPage() {
   const [email, setEmail]             = useState('')
   const [name, setName]               = useState('')
   const [password, setPassword]       = useState('')
-  const [role, setRole]               = useState<string>('agent')
+  const [role, setRole]               = useState<string>('hr')
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
 
   const { data: users, isLoading } = useQuery<HrUser[]>({
@@ -39,7 +38,7 @@ export default function AdminUsersPage() {
   const createMutation = useMutation({
     mutationFn: () => api.post('/hr-users', { email, name, password, role }),
     onSuccess: () => {
-      setEmail(''); setName(''); setPassword(''); setRole('agent'); setFieldErrors({})
+      setEmail(''); setName(''); setPassword(''); setRole('hr'); setFieldErrors({})
       showToast('User created successfully', 'success')
       qc.invalidateQueries({ queryKey: ['hr-users'] })
     },
@@ -91,8 +90,8 @@ export default function AdminUsersPage() {
             <UserPlus className="w-4 h-4" />
           </div>
           <div>
-            <h3 className="text-base font-semibold text-slate-900 leading-tight">Create HR User</h3>
-            <p className="text-xs text-slate-500">Provide user credentials and select their default role</p>
+            <h3 className="text-base font-semibold text-slate-900 leading-tight">Create Staff User</h3>
+            <p className="text-xs text-slate-500">Provide user credentials and select their department role</p>
           </div>
         </div>
 
@@ -165,11 +164,11 @@ export default function AdminUsersPage() {
               <select
                 value={role}
                 onChange={(e) => setRole(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-none capitalize transition-colors"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-none transition-colors"
               >
                 {ROLES.map((r) => (
                   <option key={r} value={r}>
-                    {r}
+                    {formatRoleLabel(r)}
                   </option>
                 ))}
               </select>
@@ -260,15 +259,15 @@ export default function AdminUsersPage() {
                         <div className="inline-flex items-center gap-1.5">
                           <Shield className="w-3.5 h-3.5 text-slate-400" />
                           <select
-                            value={u.roles[0] || 'agent'}
+                            value={u.roles[0] || 'hr'}
                             onChange={(e) =>
                               updateMutation.mutate({ id: u.id, payload: { role: e.target.value } })
                             }
-                            className="text-xs font-medium rounded-md border border-slate-300 py-1 px-2 bg-white text-slate-700 hover:border-slate-400 focus:ring-1 focus:ring-indigo-500 focus:outline-none capitalize transition-colors"
+                            className="text-xs font-medium rounded-md border border-slate-300 py-1 px-2 bg-white text-slate-700 hover:border-slate-400 focus:ring-1 focus:ring-indigo-500 focus:outline-none transition-colors"
                           >
                             {ROLES.map((r) => (
                               <option key={r} value={r}>
-                                {r}
+                                {formatRoleLabel(r)}
                               </option>
                             ))}
                           </select>

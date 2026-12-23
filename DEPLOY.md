@@ -1,47 +1,141 @@
-# HR Ticketing System — Deployment Runbook
+# HR Ticketing System — VPS Deployment Guide (Client + Server + PostgreSQL)
 
-## 1. Architecture
-- **Web (`client/`)**: React + Vite static bundle served via Nginx (`client/Dockerfile`), proxying `/api/*` to the API service.
-- **API (`server/`)**: Node.js 20 + Express + raw `pg` (`server/Dockerfile`).
-- **Outbox Worker (`server/scripts/outbox-worker.js`)**: Separate Node process polling `outbox` every 5s (`npm run outbox`).
-- **PostgreSQL 16+**: Managed Postgres (Railway / Render / Fly / AWS RDS) or local PostgreSQL 18.
+## 1. Architecture (No Docker)
+- **PostgreSQL 16+**: Installed directly on the VPS (`127.0.0.1:5432`).
+- **API & Workers (`server/`)**: Managed by **PM2** via `ecosystem.config.cjs`:
+  - `hr-api` (`server/src/server.js` on port `3000`)
+  - `hr-outbox` (`server/scripts/outbox-worker.js`, polls `outbox` every 5s)
+  - `hr-inbox` (`server/scripts/inbox-worker.js`, polls Microsoft Graph Inbox every 30s)
+- **Web (`client/`)**: Static production bundle (`client/dist/`) served by **Nginx**, proxying `/api/*` to `http://127.0.0.1:3000/`.
 
-## 2. Environment Variables
-Set all required variables from `.env.example`:
-- `DATABASE_URL`: `postgresql://user:pass@host:5432/hr_tracking`
-- `JWT_SECRET`: High-entropy 32+ char secret
-- `JWT_EXPIRES_IN`: e.g. `8h`
-- `NODE_ENV`: `production`
-- `EMAIL_PROVIDER`: `mailgun` or `sendgrid`
-- `MAILGUN_API_KEY` + `MAILGUN_DOMAIN` (or `SENDGRID_API_KEY`)
-- `EMAIL_FROM`: Verified sender address, e.g. `hr@yourdomain.com`
-- `EMAIL_DEV_LOG`: `false` in production
-- `INBOUND_WEBHOOK_SECRET`: Provider signing key / webhook secret
-- `ADMIN_EMAIL` + `ADMIN_PASSWORD`: Used only during initial `npm run seed:admin`
+---
 
-## 3. Release & Migrations
-Run forward-only SQL migrations in your platform release command before starting traffic:
+## 2. VPS Prerequisites (Ubuntu / Debian)
+Install Node.js 20 LTS, PostgreSQL 16+, Nginx, and PM2:
 ```bash
-cd server
-npm run migrate
+# Node 20 LTS
+curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+sudo apt-get install -y nodejs postgresql postgresql-contrib nginx
+
+# Process manager
+sudo npm install -g pm2
 ```
-First-time setup only (idempotent):
+
+---
+
+## 3. PostgreSQL Database Setup
+
+### Option A: Fresh Database on VPS
 ```bash
+sudo -u postgres psql -c "CREATE USER hr_user WITH PASSWORD 'STRONG_DB_PASSWORD';"
+sudo -u postgres psql -c "CREATE DATABASE hr_tracking OWNER hr_user;"
+```
+Then after cloning and configuring `.env`, apply all migrations (`001`–`008`) and seed the Admin user:
+```bash
+cd /var/www/hr_ticketing/server
+npm run migrate
 npm run seed:admin
 ```
 
-> **Validated on Clean Database**: All 4 migrations (001–004) and `seed:admin` have been verified on an empty PostgreSQL database (`hr_tracking_fresh`). All 11 tables (`_migrations`, `employees`, `hr_users`, `messages`, `outbox`, `permissions`, `role_permissions`, `roles`, `ticket_events`, `tickets`, `user_roles`) are created cleanly with zero errors.
+### Option B: Move Existing Local Database to VPS
+Export from your current machine (`pg_dump` in custom format):
+```bash
+pg_dump -h 127.0.0.1 -U postgres -d hr_tracking -Fc -f hr_tracking.dump
+```
+Copy `hr_tracking.dump` to the VPS and restore it into the new database:
+```bash
+sudo -u postgres psql -c "CREATE USER hr_user WITH PASSWORD 'STRONG_DB_PASSWORD';"
+sudo -u postgres psql -c "CREATE DATABASE hr_tracking OWNER hr_user;"
+pg_restore -h 127.0.0.1 -U hr_user -d hr_tracking --no-owner --no-privileges hr_tracking.dump
 
-## 4. Email Provider Setup
-1. **Sending domain DNS**: Configure **SPF**, **DKIM**, and **DMARC** TXT records per Mailgun/SendGrid domain verification.
-2. **Inbound routing**: Point inbound route for `hr@yourdomain.com` to:
-   `https://<your-api-domain>/webhooks/inbound-email`
-3. Verify webhook signature secret matches `INBOUND_WEBHOOK_SECRET`.
+# Verify/apply any pending migrations
+cd /var/www/hr_ticketing/server
+npm run migrate
+```
 
-## 5. Verification Checklist
-- [ ] `GET /health` returns `{"ok": true}`
-- [ ] Admin login succeeds; agent cannot access `/hr-users` (`403`)
-- [ ] Inbound email creates ticket + `TKT-xxxx` ref + employee row
-- [ ] Reply from HR UI delivers email with `Re: [TKT-xxxx]` and `In-Reply-To` header
-- [ ] Employee reply threads onto existing ticket without duplicating
-- [ ] Resolving ticket sends resolution email once
+---
+
+## 4. Deploy Code & Environment
+
+Clone or copy the project to `/var/www/hr_ticketing`:
+```bash
+cd /var/www/hr_ticketing
+cp .env.example .env
+nano .env
+```
+Update `.env` with production values:
+- `DATABASE_URL=postgresql://hr_user:STRONG_DB_PASSWORD@127.0.0.1:5432/hr_tracking`
+- `NODE_ENV=production`
+- `JWT_SECRET=<output of: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))">`
+- `EMAIL_PROVIDER=graph`
+- `EMAIL_FROM=helpdesk@yourcompany.com`
+- `EMAIL_DEV_LOG=false`
+- `AZURE_TENANT_ID=...` and `AZURE_CLIENT_ID=...`
+- `ADMIN_EMAIL` and `ADMIN_PASSWORD`
+
+Install dependencies and build client:
+```bash
+cd /var/www/hr_ticketing/server
+npm ci --omit=dev
+
+cd /var/www/hr_ticketing/client
+npm ci
+npm run build
+```
+
+---
+
+## 5. Microsoft Graph Outlook Auth & Sync State
+Copy your existing auth & watermark files from local `server/` to VPS `/var/www/hr_ticketing/server/` (or re-authenticate on the VPS):
+- `server/.msal-token-cache.json` *(keeps Outlook OAuth2 session active)*
+- `server/.inbox-sync-state.json` *(preserves last synced email timestamp so historical mail isn't re-imported)*
+
+To sign in fresh on the VPS instead:
+```bash
+cd /var/www/hr_ticketing/server
+npm run auth:outlook
+```
+
+---
+
+## 6. Start Backend Services with PM2
+From `/var/www/hr_ticketing`:
+```bash
+pm2 start ecosystem.config.cjs
+pm2 save
+pm2 startup
+```
+Useful PM2 commands:
+```bash
+pm2 status
+pm2 logs hr-api
+pm2 logs hr-inbox
+pm2 logs hr-outbox
+pm2 restart ecosystem.config.cjs
+```
+
+---
+
+## 7. Configure Host Nginx + HTTPS
+Copy the sample site config and enable it:
+```bash
+sudo cp /var/www/hr_ticketing/deploy/nginx-hr-ticketing.conf /etc/nginx/sites-available/hr-ticketing
+sudo nano /etc/nginx/sites-available/hr-ticketing   # set your domain in server_name
+sudo ln -s /etc/nginx/sites-available/hr-ticketing /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+```
+Add free HTTPS with Let's Encrypt (optional if using a domain):
+```bash
+sudo apt-get install -y certbot python3-certbot-nginx
+sudo certbot --nginx -d your-domain.com
+```
+
+---
+
+## 8. Post-Deploy Verification Checklist
+- [ ] `curl http://127.0.0.1:3000/health` returns `{"ok":true}`
+- [ ] `https://your-domain.com` loads login UI and signs in as Admin
+- [ ] `pm2 status` shows `hr-api`, `hr-outbox`, `hr-inbox` all `online`
+- [ ] Dashboard loads KPIs, Role-Wise Report, and `.xlsx` download works
+- [ ] Uploading attachments / CSV employee import (>1 MB) succeeds cleanly
+- [ ] Inbound and outbound Outlook emails sync via Graph without errors

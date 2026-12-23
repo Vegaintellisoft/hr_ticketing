@@ -7,17 +7,17 @@ const request = supertest(app);
 
 const TEST_EMAILS = [
   'test-admin@hr.test',
-  'test-agent@hr.test',
-  'test-viewer@hr.test',
-  'created-agent@hr.test',
+  'test-hr@hr.test',
+  'test-finance@hr.test',
+  'created-biz@hr.test',
 ];
 
-let adminUser, agentUser, viewerUser;
+let adminUser, hrUser, financeUser;
 
 beforeAll(async () => {
-  adminUser  = await seedTestUser({ email: TEST_EMAILS[0], name: 'Test Admin',  role: 'admin' });
-  agentUser  = await seedTestUser({ email: TEST_EMAILS[1], name: 'Test Agent',  role: 'agent' });
-  viewerUser = await seedTestUser({ email: TEST_EMAILS[2], name: 'Test Viewer', role: 'viewer' });
+  adminUser   = await seedTestUser({ email: TEST_EMAILS[0], name: 'Test Admin',   role: 'admin' });
+  hrUser      = await seedTestUser({ email: TEST_EMAILS[1], name: 'Test HR',      role: 'hr' });
+  financeUser = await seedTestUser({ email: TEST_EMAILS[2], name: 'Test Finance', role: 'finance' });
 });
 
 afterAll(async () => {
@@ -33,21 +33,21 @@ async function loginAs(user) {
 describe('RBAC — user management endpoint (/hr-users) (Tasks 16 & 35)', () => {
   let createdId;
 
-  it('agent cannot POST /hr-users (403)', async () => {
-    const token = await loginAs(agentUser);
+  it('hr cannot POST /hr-users (403)', async () => {
+    const token = await loginAs(hrUser);
     const res = await request
       .post('/hr-users')
       .set('Authorization', `Bearer ${token}`)
-      .send({ email: 'new@hr.test', name: 'New', password: 'Test1234!', role: 'agent' });
+      .send({ email: 'new@hr.test', name: 'New', password: 'Test1234!', role: 'hr' });
     expect(res.status).toBe(403);
   });
 
-  it('viewer cannot POST /hr-users (403)', async () => {
-    const token = await loginAs(viewerUser);
+  it('finance cannot POST /hr-users (403)', async () => {
+    const token = await loginAs(financeUser);
     const res = await request
       .post('/hr-users')
       .set('Authorization', `Bearer ${token}`)
-      .send({ email: 'new2@hr.test', name: 'New2', password: 'Test1234!', role: 'viewer' });
+      .send({ email: 'new2@hr.test', name: 'New2', password: 'Test1234!', role: 'finance' });
     expect(res.status).toBe(403);
   });
 
@@ -59,7 +59,7 @@ describe('RBAC — user management endpoint (/hr-users) (Tasks 16 & 35)', () => 
   it('admin can POST /hr-users (201), duplicate → 409, invalid body → 400', async () => {
     const adminToken = await loginAs(adminUser);
 
-    // Invalid body → 400 with field details
+    // Invalid body / removed legacy role → 400 with field details
     const bad = await request
       .post('/hr-users')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -73,12 +73,12 @@ describe('RBAC — user management endpoint (/hr-users) (Tasks 16 & 35)', () => 
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
         email: TEST_EMAILS[3],
-        name: 'Created Agent',
+        name: 'Created Business Mgr',
         password: 'Password123!',
-        role: 'agent',
+        role: 'business_management',
       });
     expect(created.status).toBe(201);
-    expect(created.body.roles).toContain('agent');
+    expect(created.body.roles).toContain('business_management');
     createdId = created.body.id;
 
     // Duplicate email → 409
@@ -89,7 +89,7 @@ describe('RBAC — user management endpoint (/hr-users) (Tasks 16 & 35)', () => 
         email: TEST_EMAILS[3],
         name: 'Dup',
         password: 'Password123!',
-        role: 'agent',
+        role: 'business_management',
       });
     expect(dup.status).toBe(409);
   });
@@ -152,7 +152,7 @@ describe('Auth — login + logout + revocation', () => {
   });
 
   it('logout revokes token', async () => {
-    const token = await loginAs(agentUser);
+    const token = await loginAs(hrUser);
     const logoutRes = await request
       .post('/auth/logout')
       .set('Authorization', `Bearer ${token}`);
