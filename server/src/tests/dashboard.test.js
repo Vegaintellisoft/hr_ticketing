@@ -125,4 +125,60 @@ describe('Dashboard stats API (/dashboard/stats)', () => {
     // ZIP/XLSX magic signature: "PK\x03\x04"
     expect(res.body.slice(0, 4).toString('binary')).toBe('PK\x03\x04');
   });
+
+  it('exports filtered detailed ticket state .xlsx for clicked dashboard widgets (RBAC scoped)', async () => {
+    const adminToken = await loginAs(adminUser);
+    const hrToken = await loginAs(agentUser);
+
+    const [kpiRes, roleRes, hrRes] = await Promise.all([
+      request
+        .get('/dashboard/tickets-report.xlsx?kpi=open')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .buffer(true)
+        .parse((r, cb) => {
+          const chunks = [];
+          r.on('data', (d) => chunks.push(d));
+          r.on('end', () => cb(null, Buffer.concat(chunks)));
+        }),
+      request
+        .get('/dashboard/tickets-report.xlsx?role=unassigned&status=open')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .buffer(true)
+        .parse((r, cb) => {
+          const chunks = [];
+          r.on('data', (d) => chunks.push(d));
+          r.on('end', () => cb(null, Buffer.concat(chunks)));
+        }),
+      request
+        .get('/dashboard/tickets-report.xlsx?kpi=resolved')
+        .set('Authorization', `Bearer ${hrToken}`)
+        .buffer(true)
+        .parse((r, cb) => {
+          const chunks = [];
+          r.on('data', (d) => chunks.push(d));
+          r.on('end', () => cb(null, Buffer.concat(chunks)));
+        }),
+    ]);
+
+    for (const r of [kpiRes, roleRes, hrRes]) {
+      expect(r.status).toBe(200);
+      expect(r.headers['content-type']).toContain(
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      expect(r.body.slice(0, 4).toString('binary')).toBe('PK\x03\x04');
+    }
+    expect(roleRes.headers['content-disposition']).toMatch(/tickets-unassigned-open-/);
+
+    // JSON endpoint for the in-app Excel Sheet viewer
+    const jsonRes = await request
+      .get('/dashboard/tickets-report?kpi=open')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(jsonRes.status).toBe(200);
+    expect(typeof jsonRes.body.count).toBe('number');
+    expect(Array.isArray(jsonRes.body.tickets)).toBe(true);
+    if (jsonRes.body.tickets.length > 0) {
+      expect(jsonRes.body.tickets[0]).toHaveProperty('publicRef');
+      expect(jsonRes.body.tickets[0]).toHaveProperty('latestMessage');
+    }
+  });
 });

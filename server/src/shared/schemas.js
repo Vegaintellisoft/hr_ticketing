@@ -15,19 +15,27 @@ export const ticketCreateSchema = z.object({
 });
 
 export const ticketUpdateSchema = z.object({
-  status:   z.enum(STATUSES).optional(),
-  priority: z.enum(PRIORITIES).optional(),
-}).refine((d) => d.status !== undefined || d.priority !== undefined, {
-  message: 'At least one of status or priority must be provided',
-});
+  status:        z.enum(STATUSES).optional(),
+  priority:      z.enum(PRIORITIES).optional(),
+  categoryId:    z.string().uuid().nullable().optional(),
+  subcategoryId: z.string().uuid().nullable().optional(),
+}).refine(
+  (d) =>
+    d.status !== undefined ||
+    d.priority !== undefined ||
+    d.categoryId !== undefined ||
+    d.subcategoryId !== undefined,
+  { message: 'At least one of status, priority, categoryId, or subcategoryId must be provided' }
+);
 
 export const ticketListQuerySchema = z.object({
-  status:   z.enum(STATUSES).optional().or(z.literal('')).transform((v) => v || undefined),
-  priority: z.enum(PRIORITIES).optional().or(z.literal('')).transform((v) => v || undefined),
-  assignee: z.string().uuid().optional().or(z.literal('')).transform((v) => v || undefined),
-  q:        z.string().max(200).optional().transform((v) => (v?.trim() ? v.trim() : undefined)),
-  page:     z.coerce.number().int().min(1).optional().default(1),
-  sort:     z.string().optional().default('last_message_at'),
+  status:     z.enum(STATUSES).optional().or(z.literal('')).transform((v) => v || undefined),
+  priority:   z.enum(PRIORITIES).optional().or(z.literal('')).transform((v) => v || undefined),
+  assignee:   z.string().uuid().optional().or(z.literal('')).transform((v) => v || undefined),
+  categoryId: z.string().uuid().optional().or(z.literal('')).transform((v) => v || undefined),
+  q:          z.string().max(200).optional().transform((v) => (v?.trim() ? v.trim() : undefined)),
+  page:       z.coerce.number().int().min(1).optional().default(1),
+  sort:       z.string().optional().default('last_message_at'),
 });
 
 // ── Message / Reply ───────────────────────────────────────────
@@ -125,6 +133,50 @@ export const manualTicketCreateSchema = z.object({
   priority:      z.enum(PRIORITIES).optional().default('normal'),
   description:   z.string().min(1),
   assigneeId:    z.string().uuid().nullable().optional(),
+  categoryId:    z.string().uuid().nullable().optional(),
+  subcategoryId: z.string().uuid().nullable().optional(),
   suppressEmail: z.boolean().optional().default(false),
+});
+
+// ── Ticket Categories & Subcategories Master ─────────────────────────────────
+export const createCategorySchema = z.object({
+  name:        z.string().trim().min(1).max(120),
+  description: nullableTrimmed(300),
+});
+
+export const updateCategorySchema = z.object({
+  name:        z.string().trim().min(1).max(120).optional(),
+  description: nullableTrimmed(300),
+  isActive:    z.boolean().optional(),
+}).refine(
+  (d) => d.name !== undefined || d.description !== undefined || d.isActive !== undefined,
+  { message: 'At least one of name, description, or isActive must be provided' }
+);
+
+export const createSubcategorySchema = z.object({
+  name:        z.string().trim().min(1).max(120),
+  description: nullableTrimmed(300),
+});
+
+export const updateSubcategorySchema = z.object({
+  name:        z.string().trim().min(1).max(120).optional(),
+  description: nullableTrimmed(300),
+  isActive:    z.boolean().optional(),
+}).refine(
+  (d) => d.name !== undefined || d.description !== undefined || d.isActive !== undefined,
+  { message: 'At least one of name, description, or isActive must be provided' }
+);
+
+// ── Dashboard drill-down Excel report filters ────────────────────────────────
+export const dashboardReportQuerySchema = z.object({
+  kpi:           z.enum(['open', 'urgent', 'unassigned', 'resolved', 'all']).optional(),
+  status:        z.enum(STATUSES).optional(),
+  priority:      z.enum(PRIORITIES).optional(),
+  role:          z.enum([...ROLES, 'unassigned']).optional(),
+  categoryId:    z.string().uuid().optional().or(z.literal('')).transform((v) => v || undefined),
+  subcategoryId: z.string().uuid().optional().or(z.literal('')).transform((v) => v || undefined),
+  fromDate:      z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')).transform((v) => v || undefined),
+  toDate:        z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')).transform((v) => v || undefined),
+  ticketId:      z.string().uuid().optional(),
 });
 

@@ -8,6 +8,7 @@ import AdminUsersPage from './pages/AdminUsersPage'
 import EmployeesPage from './pages/EmployeesPage'
 import EmployeeProfilePage from './pages/EmployeeProfilePage'
 import DashboardPage from './pages/DashboardPage'
+import CategoryMasterPage from './pages/CategoryMasterPage'
 
 function App() {
   return (
@@ -22,6 +23,7 @@ function App() {
         <Route path="/admin/users"     element={<AdminUsersPage />} />
         <Route path="/employees"       element={<EmployeesPage />} />
         <Route path="/employees/:id"   element={<EmployeeProfilePage />} />
+        <Route path="/categories"      element={<CategoryMasterPage />} />
         <Route path="/"                element={<Navigate to="/dashboard" replace />} />
       </Route>
 

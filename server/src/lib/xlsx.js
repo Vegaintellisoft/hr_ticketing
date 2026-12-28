@@ -23,6 +23,8 @@ function crc32(buf) {
 
 function escapeXml(str) {
   return String(str ?? '')
+    // Strip XML 1.0 disallowed control characters so Excel always opens cleanly
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')

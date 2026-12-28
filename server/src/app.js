@@ -8,6 +8,7 @@ import employeesRoutes from './features/employees/employees.routes.js';
 import webhooksRoutes from './features/webhooks/webhooks.routes.js';
 import adminRoutes from './features/admin/admin.routes.js';
 import dashboardRoutes from './features/dashboard/dashboard.routes.js';
+import categoriesRoutes from './features/categories/categories.routes.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -38,6 +39,7 @@ app.use('/tickets', ticketsRoutes);
 app.use('/webhooks', webhooksRoutes);
 app.use('/admin', adminRoutes);
 app.use('/dashboard', dashboardRoutes);
+app.use('/categories', categoriesRoutes);
 
 // ── Central error handler (must be last) ─────────────────────
 app.use(errorHandler);

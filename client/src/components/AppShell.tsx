@@ -2,7 +2,7 @@ import { useAuth, usePermission } from '../context/AuthContext'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { PERMISSIONS } from '../lib/permissions'
 import { formatRoleLabel } from '../lib/roles'
-import { Ticket, Users, LogOut, ShieldCheck, Sparkles, IdCard, LayoutDashboard } from 'lucide-react'
+import { Ticket, Users, LogOut, ShieldCheck, Sparkles, IdCard, LayoutDashboard, FolderTree } from 'lucide-react'
 
 export default function AppShell() {
   const { user, logout } = useAuth()
@@ -78,19 +78,35 @@ export default function AppShell() {
           </NavLink>
 
           {canManageUsers && (
-            <NavLink
-              to="/admin/users"
-              className={({ isActive }) =>
-                `flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-all ${
-                  isActive
-                    ? 'bg-slate-800 text-white font-semibold shadow-sm border border-slate-700/60'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-                }`
-              }
-            >
-              <Users className="w-4 h-4 text-emerald-400" />
-              <span>Users</span>
-            </NavLink>
+            <>
+              <NavLink
+                to="/categories"
+                className={({ isActive }) =>
+                  `flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-all ${
+                    isActive
+                      ? 'bg-slate-800 text-white font-semibold shadow-sm border border-slate-700/60'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                  }`
+                }
+              >
+                <FolderTree className="w-4 h-4 text-amber-400" />
+                <span>Category Master</span>
+              </NavLink>
+
+              <NavLink
+                to="/admin/users"
+                className={({ isActive }) =>
+                  `flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-all ${
+                    isActive
+                      ? 'bg-slate-800 text-white font-semibold shadow-sm border border-slate-700/60'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                  }`
+                }
+              >
+                <Users className="w-4 h-4 text-emerald-400" />
+                <span>Users</span>
+              </NavLink>
+            </>
           )}
         </div>
 

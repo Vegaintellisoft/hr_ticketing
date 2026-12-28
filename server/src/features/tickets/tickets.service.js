@@ -19,8 +19,47 @@ import {
   findTicketEvents,
 } from './tickets.queries.js';
 import { enqueueOutbox } from '../outbox/outbox.queries.js';
+import { findCategoryById, findSubcategoryById } from '../categories/categories.queries.js';
 import { PERMISSIONS } from '../../shared/constants.js';
-import { NotFoundError, ForbiddenError } from '../../errors.js';
+import { AppError, NotFoundError, ForbiddenError } from '../../errors.js';
+
+/**
+ * Validate and normalize categoryId / subcategoryId pair against DB master records.
+ */
+async function resolveCategoryPair(client, { categoryId, subcategoryId }, currentTicket = null) {
+  let nextCategoryId = categoryId;
+  let nextSubcategoryId = subcategoryId;
+
+  if (nextCategoryId === null) {
+    return { categoryId: null, subcategoryId: null };
+  }
+
+  if (nextSubcategoryId) {
+    const sub = await findSubcategoryById(nextSubcategoryId, client);
+    if (!sub) {
+      throw new NotFoundError('Subcategory not found');
+    }
+    if (nextCategoryId !== undefined && nextCategoryId !== sub.categoryId) {
+      throw new AppError('Subcategory does not belong to the selected category', 400);
+    }
+    nextCategoryId = sub.categoryId;
+  }
+
+  if (nextCategoryId !== undefined) {
+    const cat = await findCategoryById(nextCategoryId, client);
+    if (!cat) {
+      throw new NotFoundError('Category not found');
+    }
+    if (nextSubcategoryId === undefined && currentTicket && nextCategoryId !== currentTicket.categoryId) {
+      nextSubcategoryId = null;
+    }
+  }
+
+  return {
+    ...(nextCategoryId !== undefined ? { categoryId: nextCategoryId } : {}),
+    ...(nextSubcategoryId !== undefined ? { subcategoryId: nextSubcategoryId } : {}),
+  };
+}
 
 /**
  * List tickets (scoped).
@@ -44,7 +83,16 @@ export async function listTickets(actor, filters) {
  */
 export async function createManualTicket(
   actor,
-  { subject, employeeId, priority = 'normal', description, assigneeId = null, suppressEmail = false }
+  {
+    subject,
+    employeeId,
+    priority = 'normal',
+    description,
+    assigneeId = null,
+    categoryId = null,
+    subcategoryId = null,
+    suppressEmail = false,
+  }
 ) {
   // 1. Check PERMISSION
   const hasPerm =
@@ -85,19 +133,27 @@ export async function createManualTicket(
       resolvedAssigneeId = hrUser.id;
     }
 
-    // 3. Generate sequential public ref
+    // 3. Validate optional category / subcategory
+    const catPair = await resolveCategoryPair(client, {
+      categoryId: categoryId ?? undefined,
+      subcategoryId: subcategoryId ?? undefined,
+    });
+
+    // 4. Generate sequential public ref
     const { rows: [seqRow] } = await client.query(
       `SELECT 'TKT-' || lpad(nextval('ticket_ref_seq')::text, 4, '0') AS ref`
     );
     const publicRef = seqRow.ref;
 
-    // 4. Insert ticket (no outbound email is ever sent on manual creation)
+    // 5. Insert ticket (no outbound email is ever sent on manual creation)
     const ticket = await insertTicket(client, {
       subject,
       requesterId:   emp.id,
       assigneeId:    resolvedAssigneeId,
       priority,
       publicRef,
+      categoryId:    catPair.categoryId ?? null,
+      subcategoryId: catPair.subcategoryId ?? null,
       suppressEmail: Boolean(suppressEmail),
     });
 
@@ -242,6 +298,15 @@ export async function changeTicketStatus(actor, ticketId, updates) {
       throw new ForbiddenError('Missing ticket.priority.change permission');
     }
   }
+  if (updates.categoryId !== undefined || updates.subcategoryId !== undefined) {
+    const canCategorize =
+      actor.permissions.has(PERMISSIONS.TICKET_STATUS) ||
+      actor.permissions.has(PERMISSIONS.TICKET_PRIORITY) ||
+      actor.permissions.has(PERMISSIONS.TICKET_REPLY);
+    if (!canCategorize) {
+      throw new ForbiddenError('Missing permission to categorize ticket');
+    }
+  }
 
   return withTransaction(async (client) => {
     const ticket = await findTicketById(ticketId, client);
@@ -253,14 +318,37 @@ export async function changeTicketStatus(actor, ticketId, updates) {
       throw new NotFoundError();
     }
 
-    // Idempotent: already resolved → return as-is
-    if (updates.status === 'resolved' && ticket.status === 'resolved') {
+    // Idempotent: already resolved → return as-is (only when solely resolving)
+    if (
+      updates.status === 'resolved' &&
+      ticket.status === 'resolved' &&
+      updates.priority === undefined &&
+      updates.categoryId === undefined &&
+      updates.subcategoryId === undefined
+    ) {
       return ticket;
     }
 
-    const updated = await updateTicket(client, ticketId, updates);
+    const catUpdates =
+      updates.categoryId !== undefined || updates.subcategoryId !== undefined
+        ? await resolveCategoryPair(client, updates, ticket)
+        : {};
+
+    const mergedUpdates = { ...updates, ...catUpdates };
+    await updateTicket(client, ticketId, mergedUpdates);
+    const updated = (await findTicketById(ticketId, client)) ?? ticket;
+
     const emailSuppressed = updates.status === 'resolved' && Boolean(ticket.suppressEmail);
-    const isPriorityOnly = updates.status === undefined && updates.priority !== undefined;
+    const isPriorityOnly =
+      updates.status === undefined &&
+      updates.priority !== undefined &&
+      updates.categoryId === undefined &&
+      updates.subcategoryId === undefined;
+    const isCategoryOnly =
+      updates.status === undefined &&
+      updates.priority === undefined &&
+      (updates.categoryId !== undefined || updates.subcategoryId !== undefined);
+
     await insertTicketEvent(client, {
       ticketId,
       actorId:   actor.id,
@@ -269,12 +357,21 @@ export async function changeTicketStatus(actor, ticketId, updates) {
           ? 'resolved'
           : isPriorityOnly
           ? 'priority_changed'
+          : isCategoryOnly
+          ? 'category_changed'
           : 'status_changed',
       payload: isPriorityOnly
         ? {
             from:     ticket.priority,
             to:       updated.priority,
             status:   updated.status,
+          }
+        : isCategoryOnly
+        ? {
+            fromCategory:    ticket.categoryName,
+            toCategory:      updated.categoryName,
+            fromSubcategory: ticket.subcategoryName,
+            toSubcategory:   updated.subcategoryName,
           }
         : {
             from: ticket.status,

@@ -139,3 +139,33 @@ sudo certbot --nginx -d your-domain.com
 - [ ] Dashboard loads KPIs, Role-Wise Report, and `.xlsx` download works
 - [ ] Uploading attachments / CSV employee import (>1 MB) succeeds cleanly
 - [ ] Inbound and outbound Outlook emails sync via Graph without errors
+
+---
+
+## 9. Pending VPS Database Changes (Migration Log)
+
+Already restored on VPS (`srv2301793`) previously: **`001`–`008`**.
+
+### New Migrations to Apply on VPS
+- **`server/migrations/009_categories.sql`** *(Category Master & Ticket Categorization)*
+  - Creates table `ticket_categories` (`id`, `name`, `description`, `is_active`, `created_at`, `updated_at`) with unique case-insensitive index `idx_ticket_categories_name_unique`
+  - Creates table `ticket_subcategories` (`id`, `category_id`, `name`, `description`, `is_active`, `created_at`, `updated_at`) with unique index `idx_ticket_subcategories_name_unique` and index `idx_ticket_subcategories_category`
+  - Alters table `tickets`: adds nullable columns `category_id` (`REFERENCES ticket_categories(id) ON DELETE SET NULL`) and `subcategory_id` (`REFERENCES ticket_subcategories(id) ON DELETE SET NULL`) plus indexes `idx_tickets_category` and `idx_tickets_subcategory`
+- **`server/migrations/010_seed_categories.sql`** *(Seed Standard Categories & Incident Types)*
+  - Idempotently seeds all 12 categories and 32 subcategories (Incident Types) using `ON CONFLICT DO NOTHING`
+
+### Commands to Apply Pending Changes on VPS
+After pushing from local (`git push`), run on the VPS:
+```bash
+cd /var/www/hr_ticketing
+git pull
+
+cd /var/www/hr_ticketing/server
+npm run migrate
+
+cd /var/www/hr_ticketing/client
+npm run build
+
+cd /var/www/hr_ticketing
+pm2 restart ecosystem.config.cjs --update-env
+```

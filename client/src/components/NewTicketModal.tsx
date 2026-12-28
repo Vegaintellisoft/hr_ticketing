@@ -6,6 +6,7 @@ import { useAuth, usePermission } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { PERMISSIONS } from '../lib/permissions'
 import { formatRoleLabel } from '../lib/roles'
+import type { TicketCategory } from '../pages/CategoryMasterPage'
 import { X, PlusCircle, Search, MailX, AlertCircle } from 'lucide-react'
 
 interface EmployeeOption {
@@ -39,6 +40,8 @@ export default function NewTicketModal({
   const [subject, setSubject] = useState('')
   const [priority, setPriority] = useState('normal')
   const [assigneeId, setAssigneeId] = useState('')
+  const [categoryId, setCategoryId] = useState('')
+  const [subcategoryId, setSubcategoryId] = useState('')
   const [description, setDescription] = useState('')
   const [suppressEmail, setSuppressEmail] = useState(true)
   const [formError, setFormError] = useState('')
@@ -50,6 +53,8 @@ export default function NewTicketModal({
       setSubject('')
       setPriority('normal')
       setAssigneeId('')
+      setCategoryId('')
+      setSubcategoryId('')
       setDescription('')
       setSuppressEmail(true)
       setFormError('')
@@ -69,6 +74,15 @@ export default function NewTicketModal({
     queryFn: () => api.get('/hr-users').then((r) => r.data.data ?? []),
     enabled: isOpen && canAssignOther,
   })
+
+  const { data: categories = [] } = useQuery<TicketCategory[]>({
+    queryKey: ['categories', user?.id],
+    queryFn: () => api.get('/categories').then((r) => r.data.data ?? []),
+    enabled: isOpen,
+  })
+
+  const selectedCategory = categories.find((c) => c.id === categoryId)
+  const availableSubcategories = selectedCategory?.subcategories ?? []
 
   const filteredEmployees = useMemo(() => {
     const term = employeeSearch.trim().toLowerCase()
@@ -96,6 +110,8 @@ export default function NewTicketModal({
           priority,
           description: description.trim(),
           suppressEmail,
+          ...(categoryId ? { categoryId } : {}),
+          ...(categoryId && subcategoryId ? { subcategoryId } : {}),
           ...(canAssignOther ? { assigneeId: assigneeId || null } : {}),
         })
         .then((r) => r.data.data),
@@ -258,6 +274,51 @@ export default function NewTicketModal({
                 </select>
               </div>
             )}
+          </div>
+
+          {/* Optional Category & Subcategory */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700">Category</label>
+              <select
+                value={categoryId}
+                onChange={(e) => {
+                  setCategoryId(e.target.value)
+                  setSubcategoryId('')
+                }}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800"
+              >
+                <option value="">Uncategorized</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700">Subcategory</label>
+              <select
+                value={subcategoryId}
+                onChange={(e) => setSubcategoryId(e.target.value)}
+                disabled={!categoryId}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 disabled:bg-slate-50 disabled:text-slate-400"
+              >
+                <option value="">
+                  {!categoryId
+                    ? 'Select category first'
+                    : availableSubcategories.length === 0
+                    ? 'No subcategories'
+                    : 'None'}
+                </option>
+                {availableSubcategories.map((sc) => (
+                  <option key={sc.id} value={sc.id}>
+                    {sc.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {/* Description */}

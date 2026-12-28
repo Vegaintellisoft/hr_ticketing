@@ -7,6 +7,7 @@ import { PERMISSIONS } from '../lib/permissions'
 import { formatStatusLabel } from '../lib/status'
 import { formatRoleLabel } from '../lib/roles'
 import NewTicketModal from '../components/NewTicketModal'
+import type { TicketCategory } from './CategoryMasterPage'
 import {
   Search,
   ChevronLeft,
@@ -24,6 +25,10 @@ interface Ticket {
   subject: string
   status: string
   priority: string
+  categoryId?: string | null
+  categoryName?: string | null
+  subcategoryId?: string | null
+  subcategoryName?: string | null
   suppressEmail?: boolean
   requesterName: string | null
   requesterEmail?: string | null
@@ -34,12 +39,13 @@ interface Ticket {
 export default function TicketListPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
-  const page     = Number(searchParams.get('page') || 1)
-  const status   = searchParams.get('status') || ''
-  const priority = searchParams.get('priority') || ''
-  const assignee = searchParams.get('assignee') || ''
-  const sort     = searchParams.get('sort') || 'last_message_at'
-  const q        = searchParams.get('q') || ''
+  const page       = Number(searchParams.get('page') || 1)
+  const status     = searchParams.get('status') || ''
+  const priority   = searchParams.get('priority') || ''
+  const assignee   = searchParams.get('assignee') || ''
+  const categoryId = searchParams.get('categoryId') || ''
+  const sort       = searchParams.get('sort') || 'last_message_at'
+  const q          = searchParams.get('q') || ''
 
   const { user } = useAuth()
   const canManageUsers = usePermission(PERMISSIONS.USER_MANAGE)
@@ -56,8 +62,13 @@ export default function TicketListPage() {
     enabled: canManageUsers,
   })
 
+  const { data: categories = [] } = useQuery<TicketCategory[]>({
+    queryKey: ['categories', user?.id],
+    queryFn: () => api.get('/categories').then((r) => r.data.data ?? []),
+  })
+
   const { data, isLoading, isError } = useQuery({
-    queryKey: ['tickets', user?.id, { page, status, priority, assignee, sort, q }],
+    queryKey: ['tickets', user?.id, { page, status, priority, assignee, categoryId, sort, q }],
     queryFn: () =>
       api.get('/tickets', {
         params: {
@@ -66,6 +77,7 @@ export default function TicketListPage() {
           ...(status ? { status } : {}),
           ...(priority ? { priority } : {}),
           ...(assignee ? { assignee } : {}),
+          ...(categoryId ? { categoryId } : {}),
           ...(q ? { q } : {}),
         },
       }).then((r) => r.data),
@@ -233,6 +245,20 @@ export default function TicketListPage() {
           ))}
         </select>
 
+        {/* Category */}
+        <select
+          value={categoryId}
+          onChange={(e) => setFilter('categoryId', e.target.value)}
+          className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors text-slate-700"
+        >
+          <option value="">All Categories</option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+
         {/* Assignee (Admin only) */}
         {canManageUsers && (
           <select
@@ -343,6 +369,12 @@ export default function TicketListPage() {
                     {/* Subject */}
                     <td className="px-6 py-4 text-sm font-medium text-slate-900 group-hover:text-indigo-600 transition-colors">
                       <span className="line-clamp-1 max-w-md">{t.subject}</span>
+                      {t.categoryName && (
+                        <span className="mt-1 inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-100">
+                          {t.categoryName}
+                          {t.subcategoryName ? ` / ${t.subcategoryName}` : ''}
+                        </span>
+                      )}
                     </td>
 
                     {/* Requester */}

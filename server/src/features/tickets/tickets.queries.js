@@ -25,10 +25,14 @@ export function mapTicket(row) {
     requesterId:    row.requester_id ?? null,
     requesterName:  row.requester_name ?? null,
     requesterEmail: row.requester_email ?? null,
-    assigneeId:     row.assignee_id ?? null,
-    assigneeName:   row.assignee_name ?? null,
-    assigneeEmail:  row.assignee_email ?? null,
-    suppressEmail:  Boolean(row.suppress_email),
+    assigneeId:      row.assignee_id ?? null,
+    assigneeName:    row.assignee_name ?? null,
+    assigneeEmail:   row.assignee_email ?? null,
+    categoryId:      row.category_id ?? null,
+    categoryName:    row.category_name ?? null,
+    subcategoryId:   row.subcategory_id ?? null,
+    subcategoryName: row.subcategory_name ?? null,
+    suppressEmail:   Boolean(row.suppress_email),
     resolvedAt:     row.resolved_at ?? null,
     lastMessageAt:  row.last_message_at,
     createdAt:      row.created_at,
@@ -82,7 +86,7 @@ export function mapTicketEvent(row) {
  * @returns {{ sql: string, params: any[], countSql: string, countParams: any[] }}
  */
 export function buildListQuery(actor, filters = {}) {
-  const { status, priority, assignee, q, page = 1, sort = 'last_message_at' } = filters;
+  const { status, priority, assignee, categoryId, q, page = 1, sort = 'last_message_at' } = filters;
 
   const sortCol = SORT_COLUMNS[sort] ?? null;
   if (!sortCol) {
@@ -101,9 +105,10 @@ export function buildListQuery(actor, filters = {}) {
   }
 
   // ── Optional filters ──────────────────────────────────────────
-  if (status)   { params.push(status);   conditions.push(`t.status = $${params.length}`); }
-  if (priority) { params.push(priority); conditions.push(`t.priority = $${params.length}`); }
-  if (assignee) { params.push(assignee); conditions.push(`t.assignee_id = $${params.length}`); }
+  if (status)     { params.push(status);     conditions.push(`t.status = $${params.length}`); }
+  if (priority)   { params.push(priority);   conditions.push(`t.priority = $${params.length}`); }
+  if (assignee)   { params.push(assignee);   conditions.push(`t.assignee_id = $${params.length}`); }
+  if (categoryId) { params.push(categoryId); conditions.push(`t.category_id = $${params.length}`); }
   if (q) {
     params.push(`%${q}%`);
     conditions.push(`(t.subject ILIKE $${params.length} OR t.public_ref ILIKE $${params.length})`);
@@ -120,12 +125,16 @@ export function buildListQuery(actor, filters = {}) {
     SELECT
       t.id, t.public_ref, t.subject, t.status, t.priority, t.suppress_email,
       t.created_at, t.updated_at, t.last_message_at, t.resolved_at,
-      t.requester_id, t.assignee_id,
+      t.requester_id, t.assignee_id, t.category_id, t.subcategory_id,
       e.name  AS requester_name, e.email AS requester_email,
-      u.name  AS assignee_name
+      u.name  AS assignee_name,
+      c.name  AS category_name,
+      sc.name AS subcategory_name
     FROM tickets t
-    LEFT JOIN employees e ON e.id = t.requester_id
-    LEFT JOIN hr_users  u ON u.id = t.assignee_id
+    LEFT JOIN employees e             ON e.id = t.requester_id
+    LEFT JOIN hr_users  u             ON u.id = t.assignee_id
+    LEFT JOIN ticket_categories c     ON c.id = t.category_id
+    LEFT JOIN ticket_subcategories sc ON sc.id = t.subcategory_id
     ${where}
     ORDER BY ${sortCol} DESC
     LIMIT $${params.length - 1} OFFSET $${params.length}
@@ -147,12 +156,16 @@ export async function findTicketById(id, client = null) {
     `SELECT
        t.id, t.public_ref, t.subject, t.status, t.priority, t.suppress_email,
        t.created_at, t.updated_at, t.last_message_at, t.resolved_at,
-       t.requester_id, t.assignee_id,
+       t.requester_id, t.assignee_id, t.category_id, t.subcategory_id,
        e.name  AS requester_name, e.email AS requester_email,
-       u.name  AS assignee_name,  u.email AS assignee_email
+       u.name  AS assignee_name,  u.email AS assignee_email,
+       c.name  AS category_name,
+       sc.name AS subcategory_name
      FROM tickets t
-     LEFT JOIN employees e ON e.id = t.requester_id
-     LEFT JOIN hr_users  u ON u.id = t.assignee_id
+     LEFT JOIN employees e             ON e.id = t.requester_id
+     LEFT JOIN hr_users  u             ON u.id = t.assignee_id
+     LEFT JOIN ticket_categories c     ON c.id = t.category_id
+     LEFT JOIN ticket_subcategories sc ON sc.id = t.subcategory_id
      WHERE t.id = $1`,
     [id]
   );
@@ -186,13 +199,22 @@ export async function findMessagesByTicketId(ticketId) {
  */
 export async function insertTicket(
   client,
-  { subject, requesterId, assigneeId = null, priority = 'normal', publicRef, suppressEmail = false }
+  {
+    subject,
+    requesterId,
+    assigneeId = null,
+    priority = 'normal',
+    publicRef,
+    categoryId = null,
+    subcategoryId = null,
+    suppressEmail = false,
+  }
 ) {
   const { rows: [ticket] } = await client.query(
-    `INSERT INTO tickets (subject, requester_id, assignee_id, priority, public_ref, suppress_email)
-     VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO tickets (subject, requester_id, assignee_id, priority, public_ref, category_id, subcategory_id, suppress_email)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING *`,
-    [subject, requesterId, assigneeId, priority, publicRef, Boolean(suppressEmail)]
+    [subject, requesterId, assigneeId, priority, publicRef, categoryId, subcategoryId, Boolean(suppressEmail)]
   );
   return mapTicket(ticket);
 }
@@ -245,6 +267,14 @@ export async function updateTicket(client, id, updates) {
   if (updates.priority !== undefined) {
     params.push(updates.priority);
     sets.push(`priority = $${params.length}`);
+  }
+  if (updates.categoryId !== undefined) {
+    params.push(updates.categoryId);
+    sets.push(`category_id = $${params.length}`);
+  }
+  if (updates.subcategoryId !== undefined) {
+    params.push(updates.subcategoryId);
+    sets.push(`subcategory_id = $${params.length}`);
   }
   sets.push('updated_at = now()');
 

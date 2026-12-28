@@ -7,6 +7,7 @@ import { useToast } from '../context/ToastContext'
 import { PERMISSIONS } from '../lib/permissions'
 import { formatStatusLabel } from '../lib/status'
 import { formatRoleLabel } from '../lib/roles'
+import type { TicketCategory } from './CategoryMasterPage'
 import {
   ArrowLeft,
   User,
@@ -68,6 +69,10 @@ interface Ticket {
   priority: string
   assigneeId: string | null
   assigneeName: string | null
+  categoryId: string | null
+  categoryName: string | null
+  subcategoryId: string | null
+  subcategoryName: string | null
   requesterName: string | null
   requesterEmail: string | null
   suppressEmail?: boolean
@@ -90,6 +95,7 @@ export default function TicketDetailPage() {
   const canNote        = usePermission(PERMISSIONS.NOTE_INTERNAL)
   const canStatus      = usePermission(PERMISSIONS.TICKET_STATUS)
   const canPriority    = usePermission(PERMISSIONS.TICKET_PRIORITY) || canStatus
+  const canCategorize  = canStatus || canPriority || canReply
   const canResolve     = usePermission(PERMISSIONS.TICKET_RESOLVE)
   const canAssignSelf  = usePermission(PERMISSIONS.ASSIGN_SELF)
   const canAssignOther = usePermission(PERMISSIONS.ASSIGN_OTHER)
@@ -103,6 +109,8 @@ export default function TicketDetailPage() {
   const [pendingStatus, setPendingStatus] = useState('')
   const [pendingPriority, setPendingPriority] = useState('')
   const [pendingAssigneeId, setPendingAssigneeId] = useState('')
+  const [pendingCategoryId, setPendingCategoryId] = useState('')
+  const [pendingSubcategoryId, setPendingSubcategoryId] = useState('')
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const formatFileSize = (bytes: number) => {
@@ -217,8 +225,15 @@ export default function TicketDetailPage() {
     }
     if (ticket) {
       setPendingAssigneeId(ticket.assigneeId ?? '')
+      setPendingCategoryId(ticket.categoryId ?? '')
+      setPendingSubcategoryId(ticket.subcategoryId ?? '')
     }
-  }, [ticket?.status, ticket?.priority, ticket?.assigneeId, ticket])
+  }, [ticket?.status, ticket?.priority, ticket?.assigneeId, ticket?.categoryId, ticket?.subcategoryId, ticket])
+
+  const { data: categories = [] } = useQuery<TicketCategory[]>({
+    queryKey: ['categories', user?.id],
+    queryFn: () => api.get('/categories').then((r) => r.data.data ?? []),
+  })
 
   const { data: events } = useQuery<TicketEvent[]>({
     queryKey: ['ticket-events', user?.id, id],
@@ -286,6 +301,28 @@ export default function TicketDetailPage() {
       qc.invalidateQueries({ queryKey: ['ticket-events', user?.id, id] })
       qc.invalidateQueries({ queryKey: ['tickets'] })
       qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+    },
+  })
+
+  const categoryMutation = useMutation({
+    mutationFn: ({ categoryId, subcategoryId }: { categoryId: string | null; subcategoryId: string | null }) =>
+      api.patch(`/tickets/${id}`, { categoryId, subcategoryId }),
+    onSuccess: () => {
+      showToast('Ticket category updated', 'success')
+    },
+    onError: (err) => {
+      if (ticket) {
+        setPendingCategoryId(ticket.categoryId ?? '')
+        setPendingSubcategoryId(ticket.subcategoryId ?? '')
+      }
+      showApiError(err, 'Failed to update category')
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['ticket', user?.id, id] })
+      qc.invalidateQueries({ queryKey: ['ticket-events', user?.id, id] })
+      qc.invalidateQueries({ queryKey: ['tickets'] })
+      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: ['categories'] })
     },
   })
 
@@ -402,6 +439,12 @@ export default function TicketDetailPage() {
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
                   <MailX className="w-3 h-3 text-amber-600" />
                   Test Mode • No Emails
+                </span>
+              )}
+              {ticket.categoryName && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
+                  {ticket.categoryName}
+                  {ticket.subcategoryName ? ` / ${ticket.subcategoryName}` : ''}
                 </span>
               )}
               {ticket.resolvedAt && (
@@ -794,6 +837,99 @@ export default function TicketDetailPage() {
                 </span>
               </div>
             )}
+
+            {/* Category & Subcategory Control */}
+            {(() => {
+              const selectedCat = categories.find((c) => c.id === pendingCategoryId)
+              const availableSubs = selectedCat?.subcategories ?? []
+              const categoryChanged =
+                pendingCategoryId !== (ticket.categoryId ?? '') ||
+                pendingSubcategoryId !== (ticket.subcategoryId ?? '')
+
+              if (!canCategorize) {
+                return (
+                  <div className="pt-3 border-t border-slate-100 text-xs space-y-1">
+                    <span className="text-slate-500 font-medium block">Category</span>
+                    <span className="font-semibold text-slate-800 block">
+                      {ticket.categoryName || 'Uncategorized'}
+                      {ticket.subcategoryName ? ` / ${ticket.subcategoryName}` : ''}
+                    </span>
+                  </div>
+                )
+              }
+
+              return (
+                <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                  <div className="space-y-1">
+                    <label className="block text-xs font-medium text-slate-600">Category</label>
+                    <select
+                      value={pendingCategoryId}
+                      onChange={(e) => {
+                        setPendingCategoryId(e.target.value)
+                        setPendingSubcategoryId('')
+                      }}
+                      disabled={categoryMutation.isPending}
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-none transition-colors text-slate-800"
+                    >
+                      <option value="">Uncategorized</option>
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                      {ticket.categoryId && !categories.some((c) => c.id === ticket.categoryId) && (
+                        <option value={ticket.categoryId}>{ticket.categoryName || 'Inactive Category'}</option>
+                      )}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-xs font-medium text-slate-600">Subcategory</label>
+                    <select
+                      value={pendingSubcategoryId}
+                      onChange={(e) => setPendingSubcategoryId(e.target.value)}
+                      disabled={!pendingCategoryId || categoryMutation.isPending}
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-none transition-colors text-slate-800 disabled:bg-slate-50 disabled:text-slate-400"
+                    >
+                      <option value="">
+                        {!pendingCategoryId
+                          ? 'Select a category first'
+                          : availableSubs.length === 0
+                          ? 'No subcategories'
+                          : 'None'}
+                      </option>
+                      {availableSubs.map((sc) => (
+                        <option key={sc.id} value={sc.id}>
+                          {sc.name}
+                        </option>
+                      ))}
+                      {ticket.subcategoryId &&
+                        pendingCategoryId === ticket.categoryId &&
+                        !availableSubs.some((sc) => sc.id === ticket.subcategoryId) && (
+                          <option value={ticket.subcategoryId}>
+                            {ticket.subcategoryName || 'Inactive Subcategory'}
+                          </option>
+                        )}
+                    </select>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!categoryChanged || categoryMutation.isPending}
+                    onClick={() =>
+                      categoryMutation.mutate({
+                        categoryId: pendingCategoryId || null,
+                        subcategoryId: pendingCategoryId ? pendingSubcategoryId || null : null,
+                      })
+                    }
+                    className="w-full inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{categoryMutation.isPending ? 'Saving…' : 'Update Category'}</span>
+                  </button>
+                </div>
+              )
+            })()}
           </div>
 
           {/* Card 2: Audit Timeline */}
