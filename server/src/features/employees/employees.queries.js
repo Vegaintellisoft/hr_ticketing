@@ -100,12 +100,21 @@ export async function findTicketsByEmployeeId(employeeId, actor = null, client =
   let scopeSql = '';
   if (actor && !actor.permissions?.has('ticket.read.all')) {
     params.push(actor.id);
-    scopeSql = `AND t.assignee_id = $${params.length}`;
+    const idParam = `$${params.length}`;
+    const actorEmail = (actor.email || '').trim().toLowerCase();
+    if (actorEmail) {
+      params.push(actorEmail);
+      const emailParam = `$${params.length}`;
+      scopeSql = `AND (t.assignee_id = ${idParam} OR LOWER(TRIM(e.responsible_hr_vp_mail)) = ${emailParam})`;
+    } else {
+      scopeSql = `AND t.assignee_id = ${idParam}`;
+    }
   }
   const { rows } = await runner(
     `SELECT t.id, t.public_ref, t.subject, t.status, t.priority, t.created_at, t.resolved_at,
             u.name AS assignee_name
      FROM tickets t
+     LEFT JOIN employees e ON e.id = t.requester_id
      LEFT JOIN hr_users u ON u.id = t.assignee_id
      WHERE t.requester_id = $1 ${scopeSql}
      ORDER BY t.created_at DESC`,

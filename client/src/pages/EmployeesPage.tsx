@@ -17,6 +17,8 @@ import {
   CheckCircle2,
   FileSpreadsheet,
   Download,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react'
 
 interface Employee {
@@ -120,6 +122,8 @@ function EmployeeMasterFields({
   )
 }
 
+const PAGE_SIZE = 25
+
 export default function EmployeesPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -127,6 +131,7 @@ export default function EmployeesPage() {
 
   const [activeTab, setActiveTab] = useState<'verified' | 'unknown'>('verified')
   const [q, setQ] = useState('')
+  const [page, setPage] = useState(1)
 
   // Add Employee Modal
   const [addModalOpen, setAddModalOpen] = useState(false)
@@ -242,6 +247,7 @@ export default function EmployeesPage() {
     Papa.parse<Record<string, string>>(file, {
       header: true,
       skipEmptyLines: true,
+      transformHeader: (h) => h.trim(),
       complete: (results) => {
         if (results.errors.length > 0 && results.data.length === 0) {
           setImportError(results.errors[0].message || 'Could not parse CSV file')
@@ -249,24 +255,41 @@ export default function EmployeesPage() {
           return
         }
 
+        const pick = (row: Record<string, string>, keys: string[]) => {
+          for (const key of keys) {
+            if (row[key] !== undefined && String(row[key]).trim() !== '') {
+              return String(row[key]).trim()
+            }
+          }
+          // Case-insensitive fallback
+          const lowerMap = new Map(Object.entries(row).map(([k, v]) => [k.toLowerCase(), v]))
+          for (const key of keys) {
+            const val = lowerMap.get(key.toLowerCase())
+            if (val !== undefined && String(val).trim() !== '') {
+              return String(val).trim()
+            }
+          }
+          return ''
+        }
+
         const mapped: CsvImportRow[] = results.data.map((row) => ({
-          company_mail_id: (row.company_mail_id ?? '').trim(),
-          personal_mail_id: (row.personal_mail_id ?? '').trim(),
-          employee_name: (row.employee_name ?? '').trim(),
-          client_company: (row.client_company ?? '').trim(),
-          responsible_hr_bp: (row.responsible_hr_bp ?? row.responsible_hr_vp ?? '').trim(),
-          responsible_hr_bp_mail: (row.responsible_hr_bp_mail ?? row.responsible_hr_vp_mail ?? '').trim(),
-          date_of_joining: (row.date_of_joining ?? '').trim(),
-          phone_number: (row.phone_number ?? '').trim(),
-          employee_id: (row.employee_id ?? '').trim(),
-          RM_name: (row.RM_name ?? row.rm_name ?? '').trim(),
-          RM_mail: (row.RM_mail ?? row.rm_mail ?? '').trim(),
+          company_mail_id: pick(row, ['EMP_OFFCIAL_MAILID', 'EMP_OFFICIAL_MAILID', 'company_mail_id']),
+          personal_mail_id: pick(row, ['EMP_PERSONAL_MAILID', 'personal_mail_id']),
+          employee_name: pick(row, ['EMPNAME', 'employee_name']),
+          client_company: pick(row, ['CLIENTNAME', 'client_company']),
+          responsible_hr_bp: pick(row, ['HRPBNAME', 'HRBPNAME', 'responsible_hr_bp', 'responsible_hr_vp']),
+          responsible_hr_bp_mail: pick(row, ['HRBPEMAILID', 'HRBPMAILID', 'responsible_hr_bp_mail', 'responsible_hr_vp_mail']),
+          date_of_joining: pick(row, ['EMPDOJ', 'date_of_joining']),
+          phone_number: pick(row, ['EMPCONTACTNO', 'phone_number']),
+          employee_id: pick(row, ['EMPID', 'employee_id']),
+          RM_name: pick(row, ['RMNAME', 'RM_name', 'rm_name']),
+          RM_mail: pick(row, ['RMMAILID', 'RM_mail', 'rm_mail']),
         }))
 
         const valid = mapped.filter((r) => r.company_mail_id || r.personal_mail_id)
         if (valid.length === 0) {
           setImportError(
-            'No valid rows found. Ensure headers match: company_mail_id, personal_mail_id, employee_name, client_company, responsible_hr_bp, responsible_hr_bp_mail, date_of_joining, phone_number, employee_id, RM_name, RM_mail'
+            'No valid rows found. Ensure each row has an official or personal email and headers match: EMPID, EMPNAME, EMPDOJ, EMP_OFFCIAL_MAILID, EMP_PERSONAL_MAILID, EMPCONTACTNO, CLIENTNAME, RMEMPID, RMNAME, RMMAILID, HRBPID, HRPBNAME, HRBPEMAILID'
           )
           setParsedRows([])
           return
@@ -282,30 +305,34 @@ export default function EmployeesPage() {
 
   const handleDownloadTemplate = () => {
     const headers = [
-      'company_mail_id',
-      'personal_mail_id',
-      'employee_name',
-      'client_company',
-      'responsible_hr_bp',
-      'responsible_hr_bp_mail',
-      'date_of_joining',
-      'phone_number',
-      'employee_id',
-      'RM_name',
-      'RM_mail',
+      'EMPID',
+      'EMPNAME',
+      'EMPDOJ',
+      'EMP_OFFCIAL_MAILID',
+      'EMP_PERSONAL_MAILID',
+      'EMPCONTACTNO',
+      'CLIENTNAME',
+      'RMEMPID',
+      'RMNAME',
+      'RMMAILID',
+      'HRBPID',
+      'HRPBNAME',
+      'HRBPEMAILID',
     ]
     const sampleRow = [
+      'EMP-001',
+      'Jane Doe',
+      '2025-04-01',
       'jane.doe@vegaintellisoft.com',
       'jane.doe@gmail.com',
-      'Jane Doe',
-      'Acme Corp',
-      'Priya HR',
-      'priya@vegaintellisoft.com',
-      '2025-04-01',
       '9876543210',
-      'EMP-001',
+      'Acme Corp',
+      'RM-001',
       'Vikram RM',
       'vikram@vegaintellisoft.com',
+      'HRBP-001',
+      'Priya HR',
+      'priya@vegaintellisoft.com',
     ]
     const csvContent = `${headers.join(',')}\n${sampleRow.join(',')}\n`
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
@@ -367,6 +394,10 @@ export default function EmployeesPage() {
   }
 
   const employees: Employee[] = data ?? []
+  const totalPages = Math.max(1, Math.ceil(employees.length / PAGE_SIZE))
+  const currentPage = Math.min(page, totalPages)
+  const startIdx = (currentPage - 1) * PAGE_SIZE
+  const paginatedEmployees = employees.slice(startIdx, startIdx + PAGE_SIZE)
 
   return (
     <div className="space-y-6">
@@ -405,7 +436,10 @@ export default function EmployeesPage() {
         <div className="inline-flex p-1 rounded-lg bg-slate-100 border border-slate-200 self-start">
           <button
             type="button"
-            onClick={() => setActiveTab('verified')}
+            onClick={() => {
+              setActiveTab('verified')
+              setPage(1)
+            }}
             className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md text-xs font-semibold transition-all ${
               activeTab === 'verified'
                 ? 'bg-white text-slate-900 shadow-sm'
@@ -417,7 +451,10 @@ export default function EmployeesPage() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('unknown')}
+            onClick={() => {
+              setActiveTab('unknown')
+              setPage(1)
+            }}
             className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md text-xs font-semibold transition-all ${
               activeTab === 'unknown'
                 ? 'bg-white text-slate-900 shadow-sm'
@@ -438,7 +475,10 @@ export default function EmployeesPage() {
             type="text"
             placeholder="Search name, email, client, ID…"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              setQ(e.target.value)
+              setPage(1)
+            }}
             className="w-full pl-9 pr-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors"
           />
         </div>
@@ -480,17 +520,17 @@ export default function EmployeesPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/70">
-                    <th className="px-6 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">Name</th>
-                    <th className="px-6 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">Email</th>
-                    <th className="px-6 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">Client Company</th>
-                    <th className="px-6 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">Phone</th>
-                    <th className="px-6 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">Actions</th>
+                    <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Name</th>
+                    <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Email</th>
+                    <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Client Company</th>
+                    <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Phone</th>
+                    <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {employees.map((emp) => (
+                  {paginatedEmployees.map((emp) => (
                     <tr key={emp.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="px-6 py-4 text-sm font-medium text-slate-900">
+                      <td className="px-4 py-3.5 text-sm font-medium text-slate-900">
                         <div className="flex items-center gap-2.5">
                           <div className="w-7 h-7 rounded-full bg-emerald-100 flex items-center justify-center shrink-0">
                             <IdCard className="w-3.5 h-3.5 text-emerald-700" />
@@ -503,17 +543,17 @@ export default function EmployeesPage() {
                           </div>
                         </div>
                       </td>
-                      <td className="px-6 py-4 text-sm text-slate-600">{emp.companyMailId || emp.email}</td>
-                      <td className="px-6 py-4 text-sm text-slate-600">
+                      <td className="px-4 py-3.5 text-sm text-slate-600">{emp.companyMailId || emp.email}</td>
+                      <td className="px-4 py-3.5 text-sm text-slate-600">
                         {emp.clientCompany ?? <span className="text-slate-300">—</span>}
                       </td>
-                      <td className="px-6 py-4 text-sm text-slate-600">
+                      <td className="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">
                         {emp.phoneNumber ?? <span className="text-slate-300">—</span>}
                       </td>
-                      <td className="px-6 py-4 text-sm">
+                      <td className="px-4 py-3.5 text-sm text-right whitespace-nowrap">
                         <button
                           onClick={() => navigate(`/employees/${emp.id}`)}
-                          className="text-indigo-600 hover:text-indigo-800 font-medium text-xs px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 transition-colors"
+                          className="text-indigo-600 hover:text-indigo-800 font-medium text-xs px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 transition-colors whitespace-nowrap"
                         >
                           View Profile
                         </button>
@@ -526,16 +566,16 @@ export default function EmployeesPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/70">
-                    <th className="px-6 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">Name</th>
-                    <th className="px-6 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">Email</th>
-                    <th className="px-6 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">Date First Seen</th>
-                    <th className="px-6 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">Actions</th>
+                    <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Name</th>
+                    <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Email</th>
+                    <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider whitespace-nowrap">Date First Seen</th>
+                    <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {employees.map((emp) => (
+                  {paginatedEmployees.map((emp) => (
                     <tr key={emp.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="px-6 py-4 text-sm font-medium text-slate-900">
+                      <td className="px-4 py-3.5 text-sm font-medium text-slate-900">
                         <div className="flex items-center gap-2.5">
                           <div className="w-7 h-7 rounded-full bg-amber-100 flex items-center justify-center shrink-0">
                             <ShieldAlert className="w-3.5 h-3.5 text-amber-700" />
@@ -543,26 +583,26 @@ export default function EmployeesPage() {
                           <span>{emp.name ?? <span className="text-slate-400 italic">Unknown Name</span>}</span>
                         </div>
                       </td>
-                      <td className="px-6 py-4 text-sm text-slate-600">{emp.email}</td>
-                      <td className="px-6 py-4 text-sm text-slate-500">
+                      <td className="px-4 py-3.5 text-sm text-slate-600">{emp.email}</td>
+                      <td className="px-4 py-3.5 text-sm text-slate-500 whitespace-nowrap">
                         {new Date(emp.createdAt).toLocaleDateString([], {
                           month: 'short',
                           day: 'numeric',
                           year: 'numeric',
                         })}
                       </td>
-                      <td className="px-6 py-4 text-sm">
-                        <div className="flex items-center gap-2">
+                      <td className="px-4 py-3.5 text-sm whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-2">
                           <button
                             onClick={() => openVerifyModal(emp)}
-                            className="inline-flex items-center gap-1.5 text-emerald-700 hover:text-emerald-900 font-semibold text-xs px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-colors"
+                            className="inline-flex items-center gap-1.5 text-emerald-700 hover:text-emerald-900 font-semibold text-xs px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-colors whitespace-nowrap"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             Verify Employee
                           </button>
                           <button
                             onClick={() => navigate(`/employees/${emp.id}`)}
-                            className="text-indigo-600 hover:text-indigo-800 font-medium text-xs px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 transition-colors"
+                            className="text-indigo-600 hover:text-indigo-800 font-medium text-xs px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 transition-colors whitespace-nowrap"
                           >
                             View Profile
                           </button>
@@ -572,6 +612,42 @@ export default function EmployeesPage() {
                   ))}
                 </tbody>
               </table>
+            )}
+          </div>
+        )}
+
+        {/* Pagination Toolbar */}
+        {!isLoading && !isError && employees.length > 0 && (
+          <div className="px-4 py-3.5 border-t border-slate-200 bg-slate-50/50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <span className="text-xs text-slate-500">
+              Showing <strong className="text-slate-800">{startIdx + 1}–{Math.min(startIdx + PAGE_SIZE, employees.length)}</strong> of{' '}
+              <strong className="text-slate-800">{employees.length}</strong> employees (page{' '}
+              <strong className="text-slate-800">{currentPage}</strong> of{' '}
+              <strong className="text-slate-800">{totalPages}</strong>)
+            </span>
+
+            {totalPages > 1 && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={currentPage <= 1}
+                  onClick={() => setPage(currentPage - 1)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-colors"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Prev</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={currentPage >= totalPages}
+                  onClick={() => setPage(currentPage + 1)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-colors"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             )}
           </div>
         )}
@@ -660,8 +736,11 @@ export default function EmployeesPage() {
                   </button>
                 </div>
                 <p className="font-mono text-[11px] leading-relaxed text-slate-500 break-all">
-                  company_mail_id, personal_mail_id, employee_name, client_company, responsible_hr_bp,
-                  responsible_hr_bp_mail, date_of_joining, phone_number, employee_id, RM_name, RM_mail
+                  EMPID, EMPNAME, EMPDOJ, EMP_OFFCIAL_MAILID, EMP_PERSONAL_MAILID, EMPCONTACTNO,
+                  CLIENTNAME, RMEMPID, RMNAME, RMMAILID, HRBPID, HRPBNAME, HRBPEMAILID
+                </p>
+                <p className="text-[10px] text-slate-400">
+                  Legacy snake_case headers are also accepted. RMEMPID and HRBPID are ignored if present.
                 </p>
               </div>
 

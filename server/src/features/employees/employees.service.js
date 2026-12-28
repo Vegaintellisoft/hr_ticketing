@@ -145,14 +145,21 @@ export async function importEmployees(rows) {
 
     for (let i = 0; i < rows.length; i++) {
       const raw = rows[i] || {};
-      const companyMailId = normEmail(raw.company_mail_id ?? raw.companyMailId);
-      const personalMailId = normEmail(raw.personal_mail_id ?? raw.personalMailId);
+      const companyMailId = normEmail(
+        raw.company_mail_id ??
+          raw.companyMailId ??
+          raw.EMP_OFFCIAL_MAILID ??
+          raw.EMP_OFFICIAL_MAILID
+      );
+      const personalMailId = normEmail(
+        raw.personal_mail_id ?? raw.personalMailId ?? raw.EMP_PERSONAL_MAILID
+      );
       const fallbackEmail = normEmail(raw.email);
       const primaryEmail = companyMailId || personalMailId || fallbackEmail;
 
       if (!primaryEmail) {
         throw new AppError(
-          `Row ${i + 1}: at least one of company_mail_id or personal_mail_id is required`,
+          `Row ${i + 1}: at least one of EMP_OFFCIAL_MAILID / company_mail_id or EMP_PERSONAL_MAILID / personal_mail_id is required`,
           400
         );
       }
@@ -161,18 +168,32 @@ export async function importEmployees(rows) {
 
       const emp = await upsertImportedEmployee(client, {
         email:               primaryEmail,
-        name:                normText(raw.employee_name ?? raw.employeeName ?? raw.name),
+        name:                normText(raw.employee_name ?? raw.employeeName ?? raw.EMPNAME ?? raw.name),
         department:          normText(raw.department),
         companyMailId:       companyMailId || null,
         personalMailId:      personalMailId || null,
-        clientCompany:       normText(raw.client_company ?? raw.clientCompany),
-        responsibleHrVp:     normText(raw.responsible_hr_bp ?? raw.responsibleHrBp ?? raw.responsible_hr_vp ?? raw.responsibleHrVp),
-        responsibleHrVpMail: normEmail(raw.responsible_hr_bp_mail ?? raw.responsibleHrBpMail ?? raw.responsible_hr_vp_mail ?? raw.responsibleHrVpMail),
-        dateOfJoining:       parseOptionalDate(raw.date_of_joining ?? raw.dateOfJoining),
-        phoneNumber:         normText(raw.phone_number ?? raw.phoneNumber),
-        employeeId:          normText(raw.employee_id ?? raw.employeeId),
-        rmName:              normText(raw.RM_name ?? raw.rm_name ?? raw.rmName),
-        rmMail:              normEmail(raw.RM_mail ?? raw.rm_mail ?? raw.rmMail),
+        clientCompany:       normText(raw.client_company ?? raw.clientCompany ?? raw.CLIENTNAME),
+        responsibleHrVp:     normText(
+          raw.responsible_hr_bp ??
+            raw.responsibleHrBp ??
+            raw.responsible_hr_vp ??
+            raw.responsibleHrVp ??
+            raw.HRPBNAME ??
+            raw.HRBPNAME
+        ),
+        responsibleHrVpMail: normEmail(
+          raw.responsible_hr_bp_mail ??
+            raw.responsibleHrBpMail ??
+            raw.responsible_hr_vp_mail ??
+            raw.responsibleHrVpMail ??
+            raw.HRBPEMAILID ??
+            raw.HRBPMAILID
+        ),
+        dateOfJoining:       parseOptionalDate(raw.date_of_joining ?? raw.dateOfJoining ?? raw.EMPDOJ),
+        phoneNumber:         normText(raw.phone_number ?? raw.phoneNumber ?? raw.EMPCONTACTNO),
+        employeeId:          normText(raw.employee_id ?? raw.employeeId ?? raw.EMPID),
+        rmName:              normText(raw.RM_name ?? raw.rm_name ?? raw.rmName ?? raw.RMNAME),
+        rmMail:              normEmail(raw.RM_mail ?? raw.rm_mail ?? raw.rmMail ?? raw.RMMAILID),
       });
       imported.push(emp);
     }

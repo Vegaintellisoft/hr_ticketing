@@ -18,43 +18,60 @@ function buildRoleRow(role, row) {
 }
 
 /**
+ * Append RBAC scope condition for non-admin users:
+ * assigned to actor OR requester's HR BP email (employees.responsible_hr_vp_mail) matches actor.email.
+ */
+function appendActorScope(actor, params, conditions) {
+  if (actor.permissions.has(PERMISSIONS.TICKET_READ_ALL)) return;
+  params.push(actor.id);
+  const idParam = `$${params.length}`;
+  const actorEmail = (actor.email || '').trim().toLowerCase();
+  if (actorEmail) {
+    params.push(actorEmail);
+    const emailParam = `$${params.length}`;
+    conditions.push(`(t.assignee_id = ${idParam} OR LOWER(TRIM(e.responsible_hr_vp_mail)) = ${emailParam})`);
+  } else {
+    conditions.push(`t.assignee_id = ${idParam}`);
+  }
+}
+
+/**
  * Fetch scoped dashboard KPI counts, status/priority breakdowns, role report, and 5 most recently updated tickets.
- * @param {{ id: string, roles?: string[], permissions: Set<string> }} actor
+ * @param {{ id: string, email?: string, roles?: string[], permissions: Set<string> }} actor
  */
 export async function fetchDashboardStats(actor) {
   const hasReadAll = actor.permissions.has(PERMISSIONS.TICKET_READ_ALL);
   const params = [];
-  let where = '';
-  let ticketWhere = '';
-
-  if (!hasReadAll) {
-    params.push(actor.id);
-    where = 'WHERE assignee_id = $1';
-    ticketWhere = 'WHERE t.assignee_id = $1';
-  }
+  const conditions = [];
+  appendActorScope(actor, params, conditions);
+  const ticketWhere = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const empJoin = hasReadAll ? '' : 'LEFT JOIN employees e ON e.id = t.requester_id';
 
   const countsSql = `
     SELECT
-      COUNT(*) FILTER (WHERE status IN ('open', 'pending'))::int       AS total_open,
-      COUNT(*) FILTER (WHERE status IN ('resolved', 'closed'))::int    AS total_resolved,
-      COUNT(*) FILTER (WHERE priority = 'urgent' AND status = 'open')::int AS urgent_tickets,
-      COUNT(*) FILTER (WHERE assignee_id IS NULL)::int                 AS unassigned_tickets
-    FROM tickets
-    ${where}
+      COUNT(*) FILTER (WHERE t.status IN ('open', 'pending'))::int          AS total_open,
+      COUNT(*) FILTER (WHERE t.status IN ('resolved', 'closed'))::int       AS total_resolved,
+      COUNT(*) FILTER (WHERE t.priority = 'urgent' AND t.status = 'open')::int AS urgent_tickets,
+      COUNT(*) FILTER (WHERE t.assignee_id IS NULL)::int                    AS unassigned_tickets
+    FROM tickets t
+    ${empJoin}
+    ${ticketWhere}
   `;
 
   const statusSql = `
-    SELECT status, COUNT(*)::int AS count
-    FROM tickets
-    ${where}
-    GROUP BY status
+    SELECT t.status, COUNT(*)::int AS count
+    FROM tickets t
+    ${empJoin}
+    ${ticketWhere}
+    GROUP BY t.status
   `;
 
   const prioritySql = `
-    SELECT priority, COUNT(*)::int AS count
-    FROM tickets
-    ${where}
-    GROUP BY priority
+    SELECT t.priority, COUNT(*)::int AS count
+    FROM tickets t
+    ${empJoin}
+    ${ticketWhere}
+    GROUP BY t.priority
   `;
 
   const roleSql = `
@@ -66,6 +83,7 @@ export async function fetchDashboardStats(actor) {
       COUNT(*) FILTER (WHERE t.status = 'closed')::int   AS closed_count,
       COUNT(*)::int                                      AS total_count
     FROM tickets t
+    ${empJoin}
     LEFT JOIN LATERAL (
       SELECT r.name AS role_name
       FROM user_roles ur
@@ -79,10 +97,11 @@ export async function fetchDashboardStats(actor) {
   `;
 
   const recentSql = `
-    SELECT id, public_ref, subject, status, priority, updated_at, last_message_at
-    FROM tickets
-    ${where}
-    ORDER BY updated_at DESC, created_at DESC
+    SELECT t.id, t.public_ref, t.subject, t.status, t.priority, t.updated_at, t.last_message_at
+    FROM tickets t
+    ${empJoin}
+    ${ticketWhere}
+    ORDER BY t.updated_at DESC, t.created_at DESC
     LIMIT 5
   `;
 
@@ -170,10 +189,8 @@ export async function fetchRoleBreakdown(actor, filters = {}) {
   const params = [];
   const conditions = [];
 
-  if (!hasReadAll) {
-    params.push(actor.id);
-    conditions.push(`t.assignee_id = $${params.length}`);
-  }
+  appendActorScope(actor, params, conditions);
+  const empJoin = hasReadAll ? '' : 'LEFT JOIN employees e ON e.id = t.requester_id';
 
   appendReportFilters(params, conditions, filters);
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -187,6 +204,7 @@ export async function fetchRoleBreakdown(actor, filters = {}) {
       COUNT(*) FILTER (WHERE t.status = 'closed')::int   AS closed_count,
       COUNT(*)::int                                      AS total_count
     FROM tickets t
+    ${empJoin}
     LEFT JOIN LATERAL (
       SELECT r.name AS role_name
       FROM user_roles ur
@@ -282,14 +300,10 @@ export async function fetchRoleReportStaffRows(actor, filters = {}) {
  * @param {{ kpi?: string, status?: string, priority?: string, role?: string, ticketId?: string }} filters
  */
 export async function fetchDetailedTicketsForReport(actor, filters = {}) {
-  const hasReadAll = actor.permissions.has(PERMISSIONS.TICKET_READ_ALL);
   const params = [];
   const conditions = [];
 
-  if (!hasReadAll) {
-    params.push(actor.id);
-    conditions.push(`t.assignee_id = $${params.length}`);
-  }
+  appendActorScope(actor, params, conditions);
 
   if (filters.ticketId) {
     params.push(filters.ticketId);

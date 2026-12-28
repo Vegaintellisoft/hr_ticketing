@@ -189,15 +189,25 @@ export async function createManualTicket(
 }
 
 /**
+ * Scope check: Admin (ticket.read.all), assigned user, or the requester's HR BP (by HRBPEMAILID).
+ */
+function canActorAccessTicket(actor, ticket) {
+  if (actor.permissions.has(PERMISSIONS.TICKET_READ_ALL)) return true;
+  if (ticket.assigneeId === actor.id) return true;
+  const actorEmail = (actor.email || '').trim().toLowerCase();
+  const hrbpEmail = (ticket.requesterHrBpMail || '').trim().toLowerCase();
+  return Boolean(actorEmail && hrbpEmail && actorEmail === hrbpEmail);
+}
+
+/**
  * Get ticket + scope check.
- * Agents without ticket.read.all only see tickets assigned to themselves.
+ * Agents without ticket.read.all see tickets assigned to themselves or where they are the requester's HR BP.
  */
 export async function getTicket(actor, ticketId) {
   const ticket = await findTicketById(ticketId);
   if (!ticket) throw new NotFoundError();
 
-  const hasReadAll = actor.permissions.has(PERMISSIONS.TICKET_READ_ALL);
-  if (!hasReadAll && ticket.assigneeId !== actor.id) {
+  if (!canActorAccessTicket(actor, ticket)) {
     throw new NotFoundError(); // hide existence — same as 404
   }
 
@@ -224,8 +234,7 @@ export async function getTicketAttachment(actor, ticketId, attachmentId) {
   const ticket = await findTicketById(ticketId);
   if (!ticket) throw new NotFoundError();
 
-  const hasReadAll = actor.permissions.has(PERMISSIONS.TICKET_READ_ALL);
-  if (!hasReadAll && ticket.assigneeId !== actor.id) {
+  if (!canActorAccessTicket(actor, ticket)) {
     throw new NotFoundError();
   }
 
@@ -261,8 +270,7 @@ export async function assignTicket(actor, ticketId, assigneeId) {
     if (!ticket) throw new NotFoundError();
 
     // 2. Check SCOPE
-    const hasReadAll = actor.permissions.has(PERMISSIONS.TICKET_READ_ALL);
-    if (!hasReadAll && ticket.assigneeId !== actor.id) {
+    if (!canActorAccessTicket(actor, ticket)) {
       throw new NotFoundError();
     }
 
@@ -312,9 +320,8 @@ export async function changeTicketStatus(actor, ticketId, updates) {
     const ticket = await findTicketById(ticketId, client);
     if (!ticket) throw new NotFoundError();
 
-    // 2. Check SCOPE: agents without read.all only act on own tickets
-    const hasReadAll = actor.permissions.has(PERMISSIONS.TICKET_READ_ALL);
-    if (!hasReadAll && ticket.assigneeId !== actor.id) {
+    // 2. Check SCOPE: agents without read.all only act on own or HR BP tickets
+    if (!canActorAccessTicket(actor, ticket)) {
       throw new NotFoundError();
     }
 
@@ -423,9 +430,8 @@ export async function postReply(actor, ticketId, { body, internal = false, skipE
     const ticket = await findTicketById(ticketId, client);
     if (!ticket) throw new NotFoundError();
 
-    // 2. Check SCOPE: agents without read.all only reply to own tickets
-    const hasReadAll = actor.permissions.has(PERMISSIONS.TICKET_READ_ALL);
-    if (!hasReadAll && ticket.assigneeId !== actor.id) {
+    // 2. Check SCOPE: agents without read.all only reply to own or HR BP tickets
+    if (!canActorAccessTicket(actor, ticket)) {
       throw new NotFoundError();
     }
 

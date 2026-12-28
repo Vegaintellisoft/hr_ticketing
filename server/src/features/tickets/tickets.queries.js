@@ -22,9 +22,11 @@ export function mapTicket(row) {
     subject:        row.subject,
     status:         row.status,
     priority:       row.priority,
-    requesterId:    row.requester_id ?? null,
-    requesterName:  row.requester_name ?? null,
-    requesterEmail: row.requester_email ?? null,
+    requesterId:         row.requester_id ?? null,
+    requesterName:       row.requester_name ?? null,
+    requesterEmail:      row.requester_email ?? null,
+    requesterHrBpMail:   row.requester_hr_bp_mail ?? null,
+    requesterIsVerified: row.requester_is_verified !== undefined ? Boolean(row.requester_is_verified) : undefined,
     assigneeId:      row.assignee_id ?? null,
     assigneeName:    row.assignee_name ?? null,
     assigneeEmail:   row.assignee_email ?? null,
@@ -101,7 +103,15 @@ export function buildListQuery(actor, filters = {}) {
   const hasReadAll = actor.permissions.has(PERMISSIONS.TICKET_READ_ALL);
   if (!hasReadAll) {
     params.push(actor.id);
-    conditions.push(`t.assignee_id = $${params.length}`);
+    const idParam = `$${params.length}`;
+    const actorEmail = (actor.email || '').trim().toLowerCase();
+    if (actorEmail) {
+      params.push(actorEmail);
+      const emailParam = `$${params.length}`;
+      conditions.push(`(t.assignee_id = ${idParam} OR LOWER(TRIM(e.responsible_hr_vp_mail)) = ${emailParam})`);
+    } else {
+      conditions.push(`t.assignee_id = ${idParam}`);
+    }
   }
 
   // ── Optional filters ──────────────────────────────────────────
@@ -126,10 +136,12 @@ export function buildListQuery(actor, filters = {}) {
       t.id, t.public_ref, t.subject, t.status, t.priority, t.suppress_email,
       t.created_at, t.updated_at, t.last_message_at, t.resolved_at,
       t.requester_id, t.assignee_id, t.category_id, t.subcategory_id,
-      e.name  AS requester_name, e.email AS requester_email,
-      u.name  AS assignee_name,
-      c.name  AS category_name,
-      sc.name AS subcategory_name
+      e.name                   AS requester_name, e.email AS requester_email,
+      e.is_verified            AS requester_is_verified,
+      e.responsible_hr_vp_mail AS requester_hr_bp_mail,
+      u.name                   AS assignee_name,
+      c.name                   AS category_name,
+      sc.name                  AS subcategory_name
     FROM tickets t
     LEFT JOIN employees e             ON e.id = t.requester_id
     LEFT JOIN hr_users  u             ON u.id = t.assignee_id
@@ -141,7 +153,7 @@ export function buildListQuery(actor, filters = {}) {
   `;
 
   const countParams = params.slice(0, params.length - 2);
-  const countSql = `SELECT COUNT(*) FROM tickets t ${where}`;
+  const countSql = `SELECT COUNT(*) FROM tickets t LEFT JOIN employees e ON e.id = t.requester_id ${where}`;
 
   return { sql, params, countSql, countParams };
 }
@@ -157,8 +169,10 @@ export async function findTicketById(id, client = null) {
        t.id, t.public_ref, t.subject, t.status, t.priority, t.suppress_email,
        t.created_at, t.updated_at, t.last_message_at, t.resolved_at,
        t.requester_id, t.assignee_id, t.category_id, t.subcategory_id,
-       e.name  AS requester_name, e.email AS requester_email,
-       u.name  AS assignee_name,  u.email AS assignee_email,
+       e.name                   AS requester_name, e.email AS requester_email,
+       e.is_verified            AS requester_is_verified,
+       e.responsible_hr_vp_mail AS requester_hr_bp_mail,
+       u.name                   AS assignee_name,  u.email AS assignee_email,
        c.name  AS category_name,
        sc.name AS subcategory_name
      FROM tickets t

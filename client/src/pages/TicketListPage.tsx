@@ -17,6 +17,8 @@ import {
   AlertCircle,
   Plus,
   MailX,
+  ShieldCheck,
+  ShieldAlert,
 } from 'lucide-react'
 
 interface Ticket {
@@ -32,6 +34,7 @@ interface Ticket {
   suppressEmail?: boolean
   requesterName: string | null
   requesterEmail?: string | null
+  requesterIsVerified?: boolean
   assigneeName: string | null
   lastMessageAt: string
 }
@@ -379,7 +382,31 @@ export default function TicketListPage() {
 
                     {/* Requester */}
                     <td className="px-6 py-4 text-sm text-slate-600 whitespace-nowrap">
-                      <span className="font-medium text-slate-700">{t.requesterName || 'Employee'}</span>
+                      <div className="flex items-center gap-1.5">
+                        {t.requesterIsVerified ? (
+                          <span
+                            title={`Verified Employee${t.requesterEmail ? ` (${t.requesterEmail})` : ''}`}
+                            className="inline-flex items-center shrink-0 text-emerald-600"
+                          >
+                            <ShieldCheck className="w-4 h-4" />
+                          </span>
+                        ) : (
+                          <span
+                            title={`Unknown Sender — not in Employee Master${t.requesterEmail ? ` (${t.requesterEmail})` : ''}`}
+                            className="inline-flex items-center shrink-0 text-amber-500"
+                          >
+                            <ShieldAlert className="w-4 h-4" />
+                          </span>
+                        )}
+                        <span className="font-medium text-slate-700">
+                          {t.requesterName || t.requesterEmail || 'Employee'}
+                        </span>
+                        {!t.requesterIsVerified && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                            Unknown
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     {/* Status Pill Badge */}
